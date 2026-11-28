@@ -3,29 +3,39 @@ import { createClient } from '@supabase/supabase-js';
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-  auth: {
-    persistSession: true,
-    autoRefreshToken: true,
-  },
-});
+export const supabase = createClient(
+  supabaseUrl,
+  supabaseAnonKey,
+  {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+    },
+  }
+);
 
-/**
- * Returns a valid, non-expired Supabase access token.
- * Refreshes the token automatically if expired or expiring within 60 seconds.
- */
 export async function getValidAccessToken(): Promise<string | null> {
-  const { data: { session }, error } = await supabase.auth.getSession();
+  const {
+    data: { session },
+    error,
+  } = await supabase.auth.getSession();
+
   if (error || !session) return null;
 
-  const expiresAt = session.expires_at ? session.expires_at * 1000 : 0;
-  // If token is missing expires_at or expires within 60 seconds (or is already expired)
+  const expiresAt = session.expires_at
+    ? session.expires_at * 1000
+    : 0;
+
   if (!expiresAt || expiresAt - Date.now() < 60000) {
-    const { data: refreshed, error: refreshError } = await supabase.auth.refreshSession();
+    const {
+      data: refreshed,
+      error: refreshError,
+    } = await supabase.auth.refreshSession();
+
     if (!refreshError && refreshed?.session) {
       return refreshed.session.access_token;
     }
-    // If refresh failed and token is already expired, it cannot be used
+
     if (expiresAt && expiresAt <= Date.now()) {
       return null;
     }
@@ -57,6 +67,7 @@ export type Student = {
   room_no: string | null;
   phone: string | null;
   created_at: string;
+  is_alumni: boolean;
 };
 
 export type Absence = {
@@ -64,6 +75,11 @@ export type Absence = {
   student_id: string;
   absent_date: string;
   created_at: string;
+};
+
+export type AlumniAttendance = {
+  student_id: string;
+  present_date: string;
 };
 
 export type Bill = {
@@ -91,7 +107,11 @@ export type MessLeave = {
   created_at: string;
 };
 
-export type ExpenseItemType = 'common_bill' | 'mess_bill' | 'allowance' | 'room_rent';
+export type ExpenseItemType =
+  | 'common_bill'
+  | 'mess_bill'
+  | 'allowance'
+  | 'room_rent';
 
 export type ExpenseItem = {
   id: string;
@@ -103,7 +123,11 @@ export type ExpenseItem = {
   created_at: string;
 };
 
-export type MealType = 'breakfast' | 'lunch' | 'snacks' | 'dinner';
+export type MealType =
+  | 'breakfast'
+  | 'lunch'
+  | 'snacks'
+  | 'dinner';
 
 export type MenuItem = {
   id: string;
