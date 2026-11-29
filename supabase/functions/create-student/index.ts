@@ -19,72 +19,149 @@ function jsonResponse(body: Record<string, unknown>, status = 200) {
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+    return new Response("ok", {
+      headers: corsHeaders,
+    });
   }
 
   if (req.method !== "POST") {
-    return jsonResponse({ error: "Method not allowed" }, 405);
+    return jsonResponse(
+      { error: "Method not allowed" },
+      405
+    );
   }
 
   try {
     const authHeader = req.headers.get("Authorization");
-    const token = authHeader?.replace(/^Bearer\s+/i, "")?.trim();
+
+    const token = authHeader
+      ?.replace(/^Bearer\s+/i, "")
+      ?.trim();
 
     if (!token) {
-      console.warn("[create-student] Missing access token");
-      return jsonResponse({ error: "Authentication required. Please sign in again." }, 401);
+      return jsonResponse(
+        {
+          error: "Authentication required. Please sign in again.",
+        },
+        401
+      );
     }
 
-    const { email, password, fullName, hostelId } = await req.json();
+    const {
+      email,
+      password,
+      fullName,
+      hostelId,
+      phone = "",
+      isAlumni = false,
+      attendanceDates = [],
+    } = await req.json();
 
     if (
       typeof email !== "string" ||
       typeof password !== "string" ||
       typeof fullName !== "string" ||
       typeof hostelId !== "string" ||
+      typeof phone !== "string" ||
+      typeof isAlumni !== "boolean" ||
       !email.trim() ||
       !password ||
       !fullName.trim()
     ) {
-      return jsonResponse({ error: "Missing or invalid required fields" }, 400);
+      return jsonResponse(
+        { error: "Missing or invalid required fields" },
+        400
+      );
     }
 
     if (password.length < 6) {
-      return jsonResponse({ error: "Password must be at least 6 characters" }, 400);
+      return jsonResponse(
+        {
+          error: "Password must be at least 6 characters",
+        },
+        400
+      );
     }
 
-    const supabaseUrl = Deno.env.get("SUPABASE_URL");
-    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (
+      !Array.isArray(attendanceDates) ||
+      attendanceDates.length > 366 ||
+      attendanceDates.some((date: unknown) => {
+        if (
+          typeof date !== "string" ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(date)
+        ) {
+          return true;
+        }
+
+        const parsed = new Date(
+          `${date}T00:00:00.000Z`
+        );
+
+        return (
+          !Number.isFinite(parsed.getTime()) ||
+          parsed.toISOString().slice(0, 10) !== date ||
+          date.startsWith("0000-")
+        );
+      }) ||
+      (!isAlumni && attendanceDates.length > 0)
+    ) {
+      return jsonResponse(
+        { error: "Invalid alumni attendance dates" },
+        400
+      );
+    }
+
+    const dates = [
+      ...new Set<string>(attendanceDates),
+    ];
+
+    const supabaseUrl = Deno.env.get(
+      "SUPABASE_URL"
+    );
+
+    const serviceRoleKey = Deno.env.get(
+      "SUPABASE_SERVICE_ROLE_KEY"
+    );
 
     if (!supabaseUrl || !serviceRoleKey) {
-      console.error("[create-student] Missing server configuration");
-      return jsonResponse({ error: "Server configuration is incomplete" }, 500);
+      return jsonResponse(
+        { error: "Server configuration is incomplete" },
+        500
+      );
     }
 
-    // Service-role client for privileged database and auth operations
-    const adminClient = createClient(supabaseUrl, serviceRoleKey, {
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false,
-      },
-    });
+    const adminClient = createClient(
+      supabaseUrl,
+      serviceRoleKey,
+      {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false,
+        },
+      }
+    );
 
-    // Verify token directly using admin client against Supabase Auth
     const {
       data: { user },
       error: authError,
     } = await adminClient.auth.getUser(token);
 
     if (authError || !user) {
-      console.warn(
-        "[create-student] Token verification failed:",
-        authError?.message || "User not found"
+      return jsonResponse(
+        {
+          error: "Invalid or expired session. Please sign in again.",
+        },
+        401
       );
-      return jsonResponse({ error: "Invalid or expired session. Please sign in again." }, 401);
     }
 
-    // Confirm the authenticated user is a warden of this hostel.
-    const { data: warden, error: wardenError } = await adminClient
+    // Verify warden permissions
+
+    const {
+      data: warden,
+      error: wardenError,
+    } = await adminClient
       .from("wardens")
       .select("id, hostel_id")
       .eq("id", user.id)
@@ -92,64 +169,155 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
 
     if (wardenError) {
-      console.error("[create-student] Warden lookup failed:", wardenError.message);
-      return jsonResponse({ error: "Could not verify warden permissions" }, 500);
+      console.error(
+        "[create-student] Warden lookup failed:",
+        wardenError.message
+      );
+
+      return jsonResponse(
+        { error: "Could not verify warden permissions" },
+        500
+      );
     }
 
     if (!warden) {
       return jsonResponse(
-        { error: "Not authorized to add students to this hostel" },
+        {
+          error: "Not authorized to add students to this hostel",
+        },
         403
       );
     }
 
-    // Create the student's authentication account.
-    const { data: authData, error: createError } =
-      await adminClient.auth.admin.createUser({
-        email: email.trim().toLowerCase(),
-        password,
-        email_confirm: true,
-      });
+    // Create authentication account
+
+    const {
+      data: authData,
+      error: createError,
+    } = await adminClient.auth.admin.createUser({
+      email: email.trim().toLowerCase(),
+      password,
+      email_confirm: true,
+    });
 
     if (createError || !authData.user) {
       return jsonResponse(
-        { error: createError?.message || "Could not create student account" },
+        {
+          error:
+            createError?.message ||
+            "Could not create student account",
+        },
         400
       );
     }
 
     const studentUserId = authData.user.id;
 
-    // Add the student to the hostel.
-    const { error: insertError } = await adminClient
-      .from("students")
-      .insert({
-        id: studentUserId,
-        hostel_id: hostelId,
-        full_name: fullName.trim(),
-      });
+    let registrationError: {
+      message: string;
+    } | null = null;
 
-    if (insertError) {
+    // Register Alumni account
+
+    if (isAlumni) {
+      const { error } = await adminClient.rpc(
+        "register_alumni_with_attendance",
+        {
+          p_student_id: studentUserId,
+          p_hostel_id: hostelId,
+          p_warden_id: user.id,
+          p_full_name: fullName.trim(),
+          p_dates: dates,
+        }
+      );
+
+      registrationError = error;
+
+      // Save optional phone number
+
+      if (!registrationError && phone.trim()) {
+        const { error: phoneError } =
+          await adminClient
+            .from("students")
+            .update({
+              phone: phone.trim(),
+            })
+            .eq("id", studentUserId)
+            .eq("hostel_id", hostelId);
+
+        registrationError = phoneError;
+      }
+    } else {
+      // Register permanent student
+
+      const { error } = await adminClient
+        .from("students")
+        .insert({
+          id: studentUserId,
+          hostel_id: hostelId,
+          full_name: fullName.trim(),
+          ...(phone.trim()
+            ? { phone: phone.trim() }
+            : {}),
+        });
+
+      registrationError = error;
+    }
+
+    // Roll back failed registration
+
+    if (registrationError) {
       const { error: rollbackError } =
-        await adminClient.auth.admin.deleteUser(studentUserId);
+        await adminClient.auth.admin.deleteUser(
+          studentUserId
+        );
 
       if (rollbackError) {
-        console.error("[create-student] Rollback failed:", rollbackError.message);
+        console.error(
+          "[create-student] Rollback failed:",
+          rollbackError.message
+        );
+
+        return jsonResponse(
+          {
+            error:
+              "Registration failed and cleanup was incomplete. Ask the administrator to check the account before retrying.",
+          },
+          500
+        );
       }
 
-      return jsonResponse({ error: insertError.message }, 400);
+      return jsonResponse(
+        {
+          error: registrationError.message,
+        },
+        400
+      );
     }
+
+    // Successful registration
 
     return jsonResponse({
       success: true,
-      message: "Student created successfully",
+      message: isAlumni
+        ? "Alumni created successfully"
+        : "Student created successfully",
       studentId: studentUserId,
+      isAlumni,
     });
   } catch (err) {
     console.error(
       "[create-student] Unexpected error:",
-      err instanceof Error ? err.message : "Unknown error"
+      err instanceof Error
+        ? err.message
+        : "Unknown error"
     );
-    return jsonResponse({ error: "An unexpected server error occurred" }, 500);
+
+    return jsonResponse(
+      {
+        error: "An unexpected server error occurred",
+      },
+      500
+    );
   }
 });
