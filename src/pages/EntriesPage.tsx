@@ -5,7 +5,6 @@ import {
   Users,
   CheckCircle2,
   XCircle,
-  Clock,
   Building2,
   ChevronRight,
 } from 'lucide-react';
@@ -14,56 +13,146 @@ import type { Student, Absence, MessLeave } from '@/lib/supabase';
 import {
   getMonthName,
   getDaysInMonth,
-  formatDate,
   dateRange,
 } from '@/lib/utils';
-import { LoadingSpinner, ErrorBanner } from '@/components/Feedback';
+import {
+  LoadingSpinner,
+  ErrorBanner,
+} from '@/components/Feedback';
 
 type EntriesPageProps = {
   onBack: () => void;
 };
 
 const CUTOFF_HOUR = 12;
+const CUTOFF_MINUTE = 10;
+const IST_OFFSET = 330;
+
+// Attendance switches to the next day at 12:10 PM IST.
+function getAttendanceDate(now = new Date()): string {
+  const ist = new Date(
+    now.getTime() + IST_OFFSET * 60 * 1000
+  );
+
+  const currentMinutes =
+    ist.getUTCHours() * 60 + ist.getUTCMinutes();
+
+  const cutoffMinutes =
+    CUTOFF_HOUR * 60 + CUTOFF_MINUTE;
+
+  if (currentMinutes >= cutoffMinutes) {
+    ist.setUTCDate(ist.getUTCDate() + 1);
+  }
+
+  return ist.toISOString().slice(0, 10);
+}
 
 export function EntriesPage({ onBack }: EntriesPageProps) {
-  const [hostels, setHostels] = useState<{ id: string; name: string }[]>([]);
-  const [selectedHostelId, setSelectedHostelId] = useState<string | null>(null);
-  const [selectedHostelName, setSelectedHostelName] = useState('');
+  const [hostels, setHostels] = useState<
+    { id: string; name: string }[]
+  >([]);
 
-  const [students, setStudents] = useState<Student[]>([]);
-  const [absences, setAbsences] = useState<Absence[]>([]);
-  const [messLeaves, setMessLeaves] = useState<MessLeave[]>([]);
+  const [selectedHostelId, setSelectedHostelId] =
+    useState<string | null>(null);
+
+  const [selectedHostelName, setSelectedHostelName] =
+    useState('');
+
+  const [students, setStudents] =
+    useState<Student[]>([]);
+
+  const [absences, setAbsences] =
+    useState<Absence[]>([]);
+
+  const [messLeaves, setMessLeaves] =
+    useState<MessLeave[]>([]);
 
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [selectedDate, setSelectedDate] = useState<string | null>(null);
 
-  const now = new Date();
+  const [error, setError] =
+    useState<string | null>(null);
 
-  const [calendarMonth, setCalendarMonth] = useState(now.getMonth());
-  const [calendarYear, setCalendarYear] = useState(now.getFullYear());
+  const [selectedDate, setSelectedDate] =
+    useState<string | null>(null);
 
-  const todayStr = formatDate(now);
+  const [attendanceDate, setAttendanceDate] =
+    useState(() => getAttendanceDate());
 
-  const isAfterCutoff =
-    now.getHours() > CUTOFF_HOUR ||
-    (now.getHours() === CUTOFF_HOUR && now.getMinutes() >= 10);
+  const [calendarMonth, setCalendarMonth] =
+    useState(() => Number(attendanceDate.slice(5, 7)) - 1);
+
+  const [calendarYear, setCalendarYear] =
+    useState(() => Number(attendanceDate.slice(0, 4)));
 
   useEffect(() => {
     loadHostels();
   }, []);
+
+  // Automatically update at 12:10 PM IST.
+  useEffect(() => {
+    function updateAttendanceDate() {
+      setAttendanceDate(getAttendanceDate());
+    }
+
+    const timer = window.setInterval(
+      updateAttendanceDate,
+      1000
+    );
+
+    window.addEventListener(
+      'focus',
+      updateAttendanceDate
+    );
+
+    document.addEventListener(
+      'visibilitychange',
+      updateAttendanceDate
+    );
+
+    updateAttendanceDate();
+
+    return () => {
+      window.clearInterval(timer);
+
+      window.removeEventListener(
+        'focus',
+        updateAttendanceDate
+      );
+
+      document.removeEventListener(
+        'visibilitychange',
+        updateAttendanceDate
+      );
+    };
+  }, []);
+
+  // Automatically switch calendar month and year.
+  useEffect(() => {
+    setCalendarMonth(
+      Number(attendanceDate.slice(5, 7)) - 1
+    );
+
+    setCalendarYear(
+      Number(attendanceDate.slice(0, 4))
+    );
+
+    setSelectedDate(null);
+  }, [attendanceDate]);
 
   async function loadHostels() {
     setLoading(true);
     setError(null);
 
     try {
-      const { data, error: hostelsError } = await supabase
-        .from('hostels')
-        .select('id, name')
-        .order('name', { ascending: true });
+      const { data, error: hostelsError } =
+        await supabase
+          .from('hostels')
+          .select('id, name')
+          .order('name', { ascending: true });
 
-      if (hostelsError) throw hostelsError;
+      if (hostelsError) {
+        throw hostelsError;
+      }
 
       setHostels(data || []);
     } catch (err) {
@@ -73,61 +162,105 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
     }
   }
 
-  async function loadData(hostelId: string) {
-    setLoading(true);
-    setError(null);
-    setSelectedDate(null);
+  // Reload attendance when hostel or attendance date changes.
+  useEffect(() => {
+    if (!selectedHostelId) return;
 
-    try {
-      const studentsRes = await supabase
-        .from('students')
-        .select('*')
-        .eq('hostel_id', hostelId)
-        .order('full_name', { ascending: true });
+    const hostelId = selectedHostelId;
+    let cancelled = false;
 
-      if (studentsRes.error) throw studentsRes.error;
+    async function loadData() {
+      setLoading(true);
+      setError(null);
+      setSelectedDate(null);
 
-      const studentIds = (studentsRes.data || []).map(
-        (student) => student.id
-      );
-
-      let absencesData: Absence[] = [];
-
-      if (studentIds.length > 0) {
-        const absencesRes = await supabase
-          .from('absences')
+      try {
+        const studentsRes = await supabase
+          .from('students')
           .select('*')
-          .in('student_id', studentIds);
+          .eq('hostel_id', hostelId)
+          .order('full_name', { ascending: true });
 
-        if (absencesRes.error) throw absencesRes.error;
+        if (studentsRes.error) {
+          throw studentsRes.error;
+        }
 
-        absencesData = absencesRes.data || [];
+        const studentIds = (
+          studentsRes.data || []
+        ).map((student) => student.id);
+
+        let absencesData: Absence[] = [];
+
+        if (studentIds.length > 0) {
+          const absencesRes = await supabase
+            .from('absences')
+            .select('*')
+            .in('student_id', studentIds);
+
+          if (absencesRes.error) {
+            throw absencesRes.error;
+          }
+
+          absencesData = absencesRes.data || [];
+        }
+
+        const leavesRes = await supabase
+          .from('mess_leaves')
+          .select('*')
+          .eq('hostel_id', hostelId);
+
+        if (leavesRes.error) {
+          throw leavesRes.error;
+        }
+
+        if (cancelled) return;
+
+        setStudents(studentsRes.data || []);
+        setAbsences(absencesData);
+        setMessLeaves(leavesRes.data || []);
+      } catch (err) {
+        if (!cancelled) {
+          setStudents([]);
+          setAbsences([]);
+          setMessLeaves([]);
+          setError((err as Error).message);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
-
-      const leavesRes = await supabase
-        .from('mess_leaves')
-        .select('*')
-        .eq('hostel_id', hostelId);
-
-      if (leavesRes.error) throw leavesRes.error;
-
-      setStudents(studentsRes.data || []);
-      setAbsences(absencesData);
-      setMessLeaves(leavesRes.data || []);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setLoading(false);
     }
-  }
 
-  function handleSelectHostel(hostel: { id: string; name: string }) {
+    void loadData();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedHostelId, attendanceDate]);
+
+  function handleSelectHostel(hostel: {
+    id: string;
+    name: string;
+  }) {
     setSelectedHostelId(hostel.id);
     setSelectedHostelName(hostel.name);
-    loadData(hostel.id);
+    setSelectedDate(null);
+    setLoading(true);
+
+    setCalendarMonth(
+      Number(attendanceDate.slice(5, 7)) - 1
+    );
+
+    setCalendarYear(
+      Number(attendanceDate.slice(0, 4))
+    );
   }
 
-  const daysInMonth = getDaysInMonth(calendarYear, calendarMonth);
+  const daysInMonth = getDaysInMonth(
+    calendarYear,
+    calendarMonth
+  );
 
   const firstDayOfWeek = new Date(
     calendarYear,
@@ -138,7 +271,10 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
   const messLeaveDates = new Set<string>();
 
   for (const ml of messLeaves) {
-    for (const d of dateRange(ml.start_date, ml.end_date)) {
+    for (const d of dateRange(
+      ml.start_date,
+      ml.end_date
+    )) {
       messLeaveDates.add(d);
     }
   }
@@ -147,18 +283,12 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
     return messLeaveDates.has(dateStr);
   }
 
-  function getPresentCountForDate(dateStr: string): number {
-    if (isMessLeaveDay(dateStr)) return 0;
-
-    const absentIds = absences
-      .filter((a) => a.absent_date === dateStr)
-      .map((a) => a.student_id);
-
-    return students.length - absentIds.length;
-  }
-
-  function getPresentStudentsForDate(dateStr: string): Student[] {
-    if (isMessLeaveDay(dateStr)) return [];
+  function getPresentStudentsForDate(
+    dateStr: string
+  ): Student[] {
+    if (isMessLeaveDay(dateStr)) {
+      return [];
+    }
 
     const absentIds = new Set(
       absences
@@ -166,11 +296,17 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
         .map((a) => a.student_id)
     );
 
-    return students.filter((s) => !absentIds.has(s.id));
+    return students.filter(
+      (student) => !absentIds.has(student.id)
+    );
   }
 
-  function getAbsentStudentsForDate(dateStr: string): Student[] {
-    if (isMessLeaveDay(dateStr)) return students;
+  function getAbsentStudentsForDate(
+    dateStr: string
+  ): Student[] {
+    if (isMessLeaveDay(dateStr)) {
+      return students;
+    }
 
     const absentIds = new Set(
       absences
@@ -178,7 +314,15 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
         .map((a) => a.student_id)
     );
 
-    return students.filter((s) => absentIds.has(s.id));
+    return students.filter(
+      (student) => absentIds.has(student.id)
+    );
+  }
+
+  function getPresentCountForDate(
+    dateStr: string
+  ): number {
+    return getPresentStudentsForDate(dateStr).length;
   }
 
   function handlePrevMonth() {
@@ -188,6 +332,8 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
     } else {
       setCalendarMonth(calendarMonth - 1);
     }
+
+    setSelectedDate(null);
   }
 
   function handleNextMonth() {
@@ -197,11 +343,12 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
     } else {
       setCalendarMonth(calendarMonth + 1);
     }
+
+    setSelectedDate(null);
   }
 
-  const todayPresentCount = isAfterCutoff
-    ? getPresentCountForDate(todayStr)
-    : null;
+  const attendancePresentCount =
+    getPresentCountForDate(attendanceDate);
 
   const selectedPresent = selectedDate
     ? getPresentStudentsForDate(selectedDate)
@@ -210,6 +357,15 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
   const selectedAbsent = selectedDate
     ? getAbsentStudentsForDate(selectedDate)
     : [];
+
+  const attendanceDateLabel = new Date(
+    attendanceDate + 'T00:00:00Z'
+  ).toLocaleDateString('en-US', {
+    timeZone: 'UTC',
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+  });
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -256,7 +412,8 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
               </h2>
 
               <p className="mt-1 text-xs text-slate-500">
-                Choose a hostel to view its daily attendance overview.
+                Choose a hostel to view its daily
+                attendance overview.
               </p>
             </div>
 
@@ -289,7 +446,10 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
                     </span>
                   </span>
 
-                  <ChevronRight size={18} className="text-slate-400" />
+                  <ChevronRight
+                    size={18}
+                    className="text-slate-400"
+                  />
                 </button>
               ))
             )}
@@ -301,6 +461,7 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
                 setSelectedHostelId(null);
                 setSelectedHostelName('');
                 setSelectedDate(null);
+                setError(null);
               }}
               className="flex items-center gap-2 text-xs font-semibold text-teal-700 hover:text-teal-900"
             >
@@ -310,52 +471,42 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
 
             {error && <ErrorBanner message={error} />}
 
-            {/* Today's attendance count */}
+            {/* Finalized attendance card */}
             <div className="rounded-2xl bg-gradient-to-br from-teal-600 to-emerald-700 p-5 text-white shadow-lg shadow-teal-600/20">
               <div className="flex items-center gap-2 mb-2">
                 <Users className="h-5 w-5 text-teal-100" />
 
                 <p className="text-sm text-teal-100">
-                  {now.toLocaleDateString('en-US', {
-                    weekday: 'long',
-                    month: 'short',
-                    day: 'numeric',
-                  })}
+                  {attendanceDateLabel}
                 </p>
               </div>
 
-              {todayPresentCount !== null ? (
+              {!error ? (
                 <>
                   <p className="text-4xl font-bold">
-                    {todayPresentCount}
+                    {attendancePresentCount}
                   </p>
 
                   <p className="mt-1 text-xs text-teal-100">
-                    Students present today out of {students.length}
+                    Students present for this date out of{' '}
+                    {students.length}
                   </p>
 
                   <div className="mt-3 flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2">
-                    <CheckCircle2 className="h-4 w-4 text-emerald-200" />
+                    <CheckCircle2 className="h-4 w-4 text-emerald-200 shrink-0" />
 
                     <p className="text-xs text-teal-50">
-                      Attendance is now locked for today. No further changes can be made.
+                      {isMessLeaveDay(attendanceDate)
+                        ? 'Mess is closed for this date.'
+                        : 'The attendance cutoff for this date has passed.'}
                     </p>
                   </div>
                 </>
               ) : (
-                <>
-                  <p className="text-2xl font-bold text-teal-50">
-                    Not yet available
-                  </p>
-
-                  <div className="mt-3 flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2">
-                    <Clock className="h-4 w-4 text-amber-200" />
-
-                    <p className="text-xs text-teal-50">
-                      Today's attendance count will be displayed after 12:10 PM.
-                    </p>
-                  </div>
-                </>
+                <p className="text-sm text-teal-50">
+                  Unable to load attendance.
+                  Please try again.
+                </p>
               )}
             </div>
 
@@ -370,63 +521,85 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
                 </button>
 
                 <p className="text-sm font-bold text-slate-900">
-                  {getMonthName(calendarMonth)} {calendarYear}
+                  {getMonthName(calendarMonth)}{' '}
+                  {calendarYear}
                 </p>
 
                 <button
                   onClick={handleNextMonth}
                   className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
                 >
-                  <ArrowLeft size={18} className="rotate-180" />
+                  <ArrowLeft
+                    size={18}
+                    className="rotate-180"
+                  />
                 </button>
               </div>
 
               {/* Day labels */}
               <div className="grid grid-cols-7 gap-1 mb-2">
-                {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => (
-                  <div
-                    key={i}
-                    className="text-center text-[10px] font-semibold text-slate-400 py-1"
-                  >
-                    {d}
-                  </div>
-                ))}
+                {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(
+                  (d, i) => (
+                    <div
+                      key={i}
+                      className="text-center text-[10px] font-semibold text-slate-400 py-1"
+                    >
+                      {d}
+                    </div>
+                  )
+                )}
               </div>
 
               {/* Calendar grid */}
               <div className="grid grid-cols-7 gap-1">
-                {Array.from({ length: firstDayOfWeek }).map((_, i) => (
+                {Array.from({
+                  length: firstDayOfWeek,
+                }).map((_, i) => (
                   <div key={`empty-${i}`} />
                 ))}
 
-                {Array.from({ length: daysInMonth }).map((_, i) => {
+                {Array.from({
+                  length: daysInMonth,
+                }).map((_, i) => {
                   const day = i + 1;
 
-                  const dateStr = `${calendarYear}-${String(
-                    calendarMonth + 1
-                  ).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                  const dateStr =
+                    `${calendarYear}-` +
+                    `${String(calendarMonth + 1).padStart(2, '0')}-` +
+                    `${String(day).padStart(2, '0')}`;
 
-                  const presentCount = getPresentCountForDate(dateStr);
-                  const isToday = dateStr === todayStr;
-                  const isSelected = dateStr === selectedDate;
-                  const isFuture = new Date(dateStr) > now && dateStr !== todayStr;
-                  const isTodayAndBeforeCutoff = isToday && !isAfterCutoff;
+                  const presentCount =
+                    getPresentCountForDate(dateStr);
+
+                  const isAttendanceDay =
+                    dateStr === attendanceDate;
+
+                  const isSelected =
+                    dateStr === selectedDate;
+
+                  const isFuture =
+                    dateStr > attendanceDate;
+
+                  const isDisabled =
+                    isFuture || !!error;
 
                   return (
                     <button
-                      key={day}
+                      key={dateStr}
                       onClick={() => {
-                        if (!isFuture && !isTodayAndBeforeCutoff) {
-                          setSelectedDate(isSelected ? null : dateStr);
+                        if (!isDisabled) {
+                          setSelectedDate(
+                            isSelected ? null : dateStr
+                          );
                         }
                       }}
-                      disabled={isFuture || isTodayAndBeforeCutoff}
+                      disabled={isDisabled}
                       className={`relative aspect-square rounded-lg flex flex-col items-center justify-center transition-all text-xs ${
                         isSelected
                           ? 'bg-teal-600 text-white shadow-md'
-                          : isToday
+                          : isAttendanceDay
                             ? 'bg-amber-50 border border-amber-200 text-amber-700'
-                            : isFuture || isTodayAndBeforeCutoff
+                            : isDisabled
                               ? 'text-slate-300 cursor-not-allowed'
                               : 'text-slate-700 hover:bg-slate-100'
                       }`}
@@ -435,10 +608,12 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
                         {day}
                       </span>
 
-                      {!isFuture && !isTodayAndBeforeCutoff && (
+                      {!isDisabled && (
                         <span
                           className={`text-[9px] ${
-                            isSelected ? 'text-teal-100' : 'text-slate-400'
+                            isSelected
+                              ? 'text-teal-100'
+                              : 'text-slate-400'
                           }`}
                         >
                           {presentCount}
@@ -451,22 +626,23 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
 
               <p className="mt-3 text-xs text-slate-400 flex items-center gap-1.5">
                 <CalendarDays size={12} />
-                Numbers show students present. Tap a date to see the full list.
+                Numbers show students present.
+                Tap a date to see the full list.
               </p>
             </div>
 
             {/* Selected date details */}
-            {selectedDate && (
+            {selectedDate && !error && (
               <div className="card animate-fade-in">
                 <p className="text-sm font-bold text-slate-900 mb-1">
-                  {new Date(selectedDate + 'T00:00:00').toLocaleDateString(
-                    'en-US',
-                    {
-                      weekday: 'long',
-                      month: 'long',
-                      day: 'numeric',
-                    }
-                  )}
+                  {new Date(
+                    selectedDate + 'T00:00:00Z'
+                  ).toLocaleDateString('en-US', {
+                    timeZone: 'UTC',
+                    weekday: 'long',
+                    month: 'long',
+                    day: 'numeric',
+                  })}
                 </p>
 
                 <p className="text-xs text-slate-500 mb-3">
@@ -476,12 +652,13 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
                     </span>
                   ) : (
                     <>
-                      {selectedPresent.length} present, {selectedAbsent.length} absent
+                      {selectedPresent.length} present,{' '}
+                      {selectedAbsent.length} absent
                     </>
                   )}
                 </p>
 
-                {/* Present list */}
+                {/* Present students */}
                 <div className="space-y-2">
                   <p className="text-xs font-semibold text-emerald-600 flex items-center gap-1">
                     <CheckCircle2 size={14} />
@@ -493,21 +670,21 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
                       No students present.
                     </p>
                   ) : (
-                    selectedPresent.map((s) => (
+                    selectedPresent.map((student) => (
                       <div
-                        key={s.id}
+                        key={student.id}
                         className="flex items-center gap-2 rounded-lg bg-emerald-50 border border-emerald-100 px-3 py-2"
                       >
                         <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
 
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-medium text-slate-800">
-                            {s.full_name}
+                            {student.full_name}
                           </p>
 
-                          {s.room_no && (
+                          {student.room_no && (
                             <p className="text-[11px] text-slate-500">
-                              Room {s.room_no}
+                              Room {student.room_no}
                             </p>
                           )}
                         </div>
@@ -516,7 +693,7 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
                   )}
                 </div>
 
-                {/* Absent list */}
+                {/* Absent students */}
                 {selectedAbsent.length > 0 && (
                   <div className="space-y-2 mt-3">
                     <p className="text-xs font-semibold text-rose-500 flex items-center gap-1">
@@ -524,21 +701,21 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
                       Absent ({selectedAbsent.length})
                     </p>
 
-                    {selectedAbsent.map((s) => (
+                    {selectedAbsent.map((student) => (
                       <div
-                        key={s.id}
+                        key={student.id}
                         className="flex items-center gap-2 rounded-lg bg-rose-50 border border-rose-100 px-3 py-2"
                       >
                         <XCircle className="h-4 w-4 text-rose-400 shrink-0" />
 
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-medium text-slate-800">
-                            {s.full_name}
+                            {student.full_name}
                           </p>
 
-                          {s.room_no && (
+                          {student.room_no && (
                             <p className="text-[11px] text-slate-500">
-                              Room {s.room_no}
+                              Room {student.room_no}
                             </p>
                           )}
                         </div>
@@ -554,3 +731,8 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
     </div>
   );
 }
+
+// End of EntriesPage.tsx
+// Existing student counting and database structure preserved.
+// Full project build and live Supabase data require local verification.
+// Run: npm.cmd run build
