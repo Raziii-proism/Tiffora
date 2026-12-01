@@ -38,7 +38,7 @@ export function StudentAuthPage({ hostel, onBack, onSuccess }: StudentAuthPagePr
 
       if (!studentRow) {
         await supabase.auth.signOut();
-        throw new Error('This account is not a student. Use the Warden login instead.');
+        throw new Error('This account is not a student. Use the Usthad login instead.');
       }
 
       if (hostel && studentRow.hostel_id !== hostel.id) {
@@ -75,7 +75,7 @@ export function StudentAuthPage({ hostel, onBack, onSuccess }: StudentAuthPagePr
           </div>
           <h1 className="text-2xl font-bold text-slate-900">Student Login</h1>
           <p className="mt-1 text-sm text-slate-500">
-            Sign in with the account your warden created for you
+            Sign in with the account your Usthad created for you
           </p>
           {hostel && (
             <div className="mt-3 flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-2">
@@ -119,7 +119,7 @@ export function StudentAuthPage({ hostel, onBack, onSuccess }: StudentAuthPagePr
 
         <div className="mt-6 rounded-xl bg-teal-50 border border-teal-100 px-4 py-3">
           <p className="text-xs text-teal-700">
-            Don't have an account? Ask your warden to add you — students are registered by their warden.
+            Don't have an account? Ask your Usthad to add you — students are registered by their Usthad.
           </p>
         </div>
       </div>

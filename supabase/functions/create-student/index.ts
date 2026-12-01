@@ -175,7 +175,7 @@ Deno.serve(async (req: Request) => {
       );
 
       return jsonResponse(
-        { error: "Could not verify warden permissions" },
+        { error: "Could not verify Usthad permissions" },
         500
       );
     }

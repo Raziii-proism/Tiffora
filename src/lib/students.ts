@@ -65,7 +65,7 @@ export async function createStudentAccount(
 
   if (!token || token.startsWith('sb_publishable_')) {
     throw new Error(
-      'Valid warden login session not found. Please sign out and sign in again.'
+      'Valid Usthad login session not found. Please sign out and sign in again.'
     );
   }
 

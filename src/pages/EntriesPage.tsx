@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   ArrowLeft,
   CalendarDays,
@@ -7,9 +7,17 @@ import {
   XCircle,
   Building2,
   ChevronRight,
+  RefreshCw,
+  GraduationCap,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import type { Student, Absence, MessLeave } from '@/lib/supabase';
+import type {
+  Student,
+  Absence,
+  MessLeave,
+  AlumniAttendance,
+} from '@/lib/supabase';
+import { attendanceIndex } from '@/lib/alumniAttendance';
 import {
   getMonthName,
   getDaysInMonth,
@@ -24,12 +32,46 @@ type EntriesPageProps = {
   onBack: () => void;
 };
 
-const CUTOFF_HOUR = 12;
-const CUTOFF_MINUTE = 10;
-const IST_OFFSET = 330;
+type EntryHostel = {
+  id: string;
+  name: string;
+  absence_cutoff_time: string | null;
+};
 
-// Attendance switches to the next day at 12:10 PM IST.
-function getAttendanceDate(now = new Date()): string {
+const DEFAULT_CUTOFF_HOUR = 12;
+const DEFAULT_CUTOFF_MINUTE = 10;
+const IST_OFFSET = 330;
+const PAGE_SIZE = 1000;
+const REFRESH_INTERVAL_MS = 15000;
+
+function parseCutoffMinutes(cutoffTime?: string | null): number {
+  if (!cutoffTime) {
+    return DEFAULT_CUTOFF_HOUR * 60 + DEFAULT_CUTOFF_MINUTE;
+  }
+
+  const parts = cutoffTime.split(':');
+  const hours = Number(parts[0]);
+  const minutes = Number(parts[1]);
+
+  if (
+    !Number.isInteger(hours) ||
+    !Number.isInteger(minutes) ||
+    hours < 0 ||
+    hours > 23 ||
+    minutes < 0 ||
+    minutes > 59
+  ) {
+    return DEFAULT_CUTOFF_HOUR * 60 + DEFAULT_CUTOFF_MINUTE;
+  }
+
+  return hours * 60 + minutes;
+}
+
+// Attendance switches to the next day once the hostel's mess cut timing passes (IST).
+function getAttendanceDate(
+  cutoffTime?: string | null,
+  now = new Date()
+): string {
   const ist = new Date(
     now.getTime() + IST_OFFSET * 60 * 1000
   );
@@ -37,8 +79,7 @@ function getAttendanceDate(now = new Date()): string {
   const currentMinutes =
     ist.getUTCHours() * 60 + ist.getUTCMinutes();
 
-  const cutoffMinutes =
-    CUTOFF_HOUR * 60 + CUTOFF_MINUTE;
+  const cutoffMinutes = parseCutoffMinutes(cutoffTime);
 
   if (currentMinutes >= cutoffMinutes) {
     ist.setUTCDate(ist.getUTCDate() + 1);
@@ -47,10 +88,77 @@ function getAttendanceDate(now = new Date()): string {
   return ist.toISOString().slice(0, 10);
 }
 
+async function fetchAllAbsences(studentIds: string[]): Promise<Absence[]> {
+  if (studentIds.length === 0) return [];
+
+  const records: Absence[] = [];
+  let offset = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('absences')
+      .select('*')
+      .in('student_id', studentIds)
+      .order('absent_date', { ascending: false })
+      .order('id', { ascending: true })
+      .range(offset, offset + PAGE_SIZE - 1);
+
+    if (error) {
+      throw error;
+    }
+
+    const page = data || [];
+    records.push(...page);
+
+    if (page.length < PAGE_SIZE) {
+      break;
+    }
+
+    offset += PAGE_SIZE;
+  }
+
+  return records;
+}
+
+async function fetchAllAlumniAttendance(
+  alumniIds: string[]
+): Promise<AlumniAttendance[]> {
+  if (alumniIds.length === 0) return [];
+
+  const records: AlumniAttendance[] = [];
+  let offset = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('alumni_attendance')
+      .select('student_id, present_date')
+      .in('student_id', alumniIds)
+      .order('present_date', { ascending: false })
+      .order('student_id', { ascending: true })
+      .range(offset, offset + PAGE_SIZE - 1);
+
+    if (error) {
+      // If public read policy on alumni_attendance has not been migrated yet,
+      // avoid breaking permanent student entries on the public Entries page.
+      console.warn('Unable to load alumni attendance on Entries page:', error.message);
+      return [];
+    }
+
+    const page = data || [];
+    records.push(...page);
+
+    if (page.length < PAGE_SIZE) {
+      break;
+    }
+
+    offset += PAGE_SIZE;
+  }
+
+  return records;
+}
+
 export function EntriesPage({ onBack }: EntriesPageProps) {
-  const [hostels, setHostels] = useState<
-    { id: string; name: string }[]
-  >([]);
+  const [hostels, setHostels] = useState<EntryHostel[]>([]);
 
   const [selectedHostelId, setSelectedHostelId] =
     useState<string | null>(null);
@@ -58,16 +166,23 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
   const [selectedHostelName, setSelectedHostelName] =
     useState('');
 
+  const [selectedHostelCutoff, setSelectedHostelCutoff] =
+    useState<string | null>(null);
+
   const [students, setStudents] =
     useState<Student[]>([]);
 
   const [absences, setAbsences] =
     useState<Absence[]>([]);
 
+  const [alumniAttendance, setAlumniAttendance] =
+    useState<AlumniAttendance[]>([]);
+
   const [messLeaves, setMessLeaves] =
     useState<MessLeave[]>([]);
 
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
   const [error, setError] =
     useState<string | null>(null);
@@ -84,14 +199,16 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
   const [calendarYear, setCalendarYear] =
     useState(() => Number(attendanceDate.slice(0, 4)));
 
+  const requestSeqRef = useRef(0);
+
   useEffect(() => {
     loadHostels();
   }, []);
 
-  // Automatically update at 12:10 PM IST.
+  // Automatically update when the hostel's mess cut timing passes (IST).
   useEffect(() => {
     function updateAttendanceDate() {
-      setAttendanceDate(getAttendanceDate());
+      setAttendanceDate(getAttendanceDate(selectedHostelCutoff));
     }
 
     const timer = window.setInterval(
@@ -124,9 +241,9 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
         updateAttendanceDate
       );
     };
-  }, []);
+  }, [selectedHostelCutoff]);
 
-  // Automatically switch calendar month and year.
+  // Automatically switch calendar month and year on attendance date rollover.
   useEffect(() => {
     setCalendarMonth(
       Number(attendanceDate.slice(5, 7)) - 1
@@ -147,7 +264,7 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
       const { data, error: hostelsError } =
         await supabase
           .from('hostels')
-          .select('id, name')
+          .select('id, name, absence_cutoff_time')
           .order('name', { ascending: true });
 
       if (hostelsError) {
@@ -162,98 +279,199 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
     }
   }
 
-  // Reload attendance when hostel or attendance date changes.
-  useEffect(() => {
-    if (!selectedHostelId) return;
+  const loadHostelData = useCallback(
+    async (hostelId: string, options?: { silent?: boolean }) => {
+      const silent = options?.silent ?? false;
+      const seq = ++requestSeqRef.current;
 
-    const hostelId = selectedHostelId;
-    let cancelled = false;
-
-    async function loadData() {
-      setLoading(true);
-      setError(null);
-      setSelectedDate(null);
+      if (silent) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+        setError(null);
+      }
 
       try {
-        const studentsRes = await supabase
-          .from('students')
-          .select('*')
-          .eq('hostel_id', hostelId)
-          .order('full_name', { ascending: true });
+        const [hostelRes, studentsRes, leavesRes] = await Promise.all([
+          supabase
+            .from('hostels')
+            .select('id, name, absence_cutoff_time')
+            .eq('id', hostelId)
+            .maybeSingle(),
+          supabase
+            .from('students')
+            .select('*')
+            .eq('hostel_id', hostelId)
+            .order('full_name', { ascending: true }),
+          supabase
+            .from('mess_leaves')
+            .select('*')
+            .eq('hostel_id', hostelId),
+        ]);
 
+        if (hostelRes.error) {
+          throw hostelRes.error;
+        }
         if (studentsRes.error) {
           throw studentsRes.error;
         }
-
-        const studentIds = (
-          studentsRes.data || []
-        ).map((student) => student.id);
-
-        let absencesData: Absence[] = [];
-
-        if (studentIds.length > 0) {
-          const absencesRes = await supabase
-            .from('absences')
-            .select('*')
-            .in('student_id', studentIds);
-
-          if (absencesRes.error) {
-            throw absencesRes.error;
-          }
-
-          absencesData = absencesRes.data || [];
-        }
-
-        const leavesRes = await supabase
-          .from('mess_leaves')
-          .select('*')
-          .eq('hostel_id', hostelId);
-
         if (leavesRes.error) {
           throw leavesRes.error;
         }
 
-        if (cancelled) return;
+        const studentRows = studentsRes.data || [];
+        const studentIds = studentRows.map((student) => student.id);
+        const alumniIds = studentRows
+          .filter((student) => student.is_alumni)
+          .map((student) => student.id);
 
-        setStudents(studentsRes.data || []);
+        const [absencesData, alumniData] = await Promise.all([
+          fetchAllAbsences(studentIds),
+          fetchAllAlumniAttendance(alumniIds),
+        ]);
+
+        if (seq !== requestSeqRef.current) return;
+
+        if (hostelRes.data) {
+          setSelectedHostelName(hostelRes.data.name);
+          setSelectedHostelCutoff(hostelRes.data.absence_cutoff_time);
+        }
+
+        setStudents(studentRows);
         setAbsences(absencesData);
+        setAlumniAttendance(alumniData);
         setMessLeaves(leavesRes.data || []);
+        setError(null);
       } catch (err) {
-        if (!cancelled) {
+        if (seq !== requestSeqRef.current) return;
+
+        if (!silent) {
           setStudents([]);
           setAbsences([]);
+          setAlumniAttendance([]);
           setMessLeaves([]);
-          setError((err as Error).message);
         }
+        setError((err as Error).message);
       } finally {
-        if (!cancelled) {
+        if (seq === requestSeqRef.current) {
           setLoading(false);
+          setRefreshing(false);
         }
+      }
+    },
+    []
+  );
+
+  // Initial load + live sync (realtime, focus/visibility, and periodic polling)
+  // so Usthad edits made after mess cut timing appear on the Entries page.
+  useEffect(() => {
+    if (!selectedHostelId) return;
+
+    const hostelId = selectedHostelId;
+    let debounceTimer: number | null = null;
+
+    void loadHostelData(hostelId, { silent: false });
+
+    function triggerSilentRefresh() {
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+      }
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        void loadHostelData(hostelId, { silent: true });
+      }, 250);
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'visible') {
+        void loadHostelData(hostelId, { silent: true });
       }
     }
 
-    void loadData();
+    function handleFocus() {
+      void loadHostelData(hostelId, { silent: true });
+    }
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadHostelData(hostelId, { silent: true });
+      }
+    }, REFRESH_INTERVAL_MS);
+
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const channel = supabase
+      .channel(`entries-live-${hostelId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'absences' },
+        triggerSilentRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'alumni_attendance' },
+        triggerSilentRefresh
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'mess_leaves',
+          filter: `hostel_id=eq.${hostelId}`,
+        },
+        triggerSilentRefresh
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'students',
+          filter: `hostel_id=eq.${hostelId}`,
+        },
+        triggerSilentRefresh
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'hostels',
+          filter: `id=eq.${hostelId}`,
+        },
+        triggerSilentRefresh
+      )
+      .subscribe();
 
     return () => {
-      cancelled = true;
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+      }
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      void supabase.removeChannel(channel);
     };
-  }, [selectedHostelId, attendanceDate]);
+  }, [selectedHostelId, attendanceDate, loadHostelData]);
 
-  function handleSelectHostel(hostel: {
-    id: string;
-    name: string;
-  }) {
+  function handleSelectHostel(hostel: EntryHostel) {
+    const nextAttendanceDate = getAttendanceDate(hostel.absence_cutoff_time);
+
     setSelectedHostelId(hostel.id);
     setSelectedHostelName(hostel.name);
+    setSelectedHostelCutoff(hostel.absence_cutoff_time);
+    setAttendanceDate(nextAttendanceDate);
     setSelectedDate(null);
     setLoading(true);
 
     setCalendarMonth(
-      Number(attendanceDate.slice(5, 7)) - 1
+      Number(nextAttendanceDate.slice(5, 7)) - 1
     );
 
     setCalendarYear(
-      Number(attendanceDate.slice(0, 4))
+      Number(nextAttendanceDate.slice(0, 4))
     );
   }
 
@@ -283,39 +501,25 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
     return messLeaveDates.has(dateStr);
   }
 
+  const isPresent = attendanceIndex(
+    absences,
+    alumniAttendance,
+    messLeaveDates
+  );
+
   function getPresentStudentsForDate(
     dateStr: string
   ): Student[] {
-    if (isMessLeaveDay(dateStr)) {
-      return [];
-    }
-
-    const absentIds = new Set(
-      absences
-        .filter((a) => a.absent_date === dateStr)
-        .map((a) => a.student_id)
-    );
-
-    return students.filter(
-      (student) => !absentIds.has(student.id)
+    return students.filter((student) =>
+      isPresent(student, dateStr)
     );
   }
 
   function getAbsentStudentsForDate(
     dateStr: string
   ): Student[] {
-    if (isMessLeaveDay(dateStr)) {
-      return students;
-    }
-
-    const absentIds = new Set(
-      absences
-        .filter((a) => a.absent_date === dateStr)
-        .map((a) => a.student_id)
-    );
-
     return students.filter(
-      (student) => absentIds.has(student.id)
+      (student) => !isPresent(student, dateStr)
     );
   }
 
@@ -379,17 +583,33 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
             <ArrowLeft size={20} />
           </button>
 
-          <div>
+          <div className="min-w-0 flex-1">
             <p className="text-sm font-bold text-slate-900">
               Entries
             </p>
 
-            <p className="text-[11px] text-slate-500">
+            <p className="truncate text-[11px] text-slate-500">
               {selectedHostelId
                 ? `${selectedHostelName} · Daily attendance`
                 : 'Select a hostel to view attendance'}
             </p>
           </div>
+
+          {selectedHostelId && (
+            <button
+              type="button"
+              onClick={() => void loadHostelData(selectedHostelId, { silent: true })}
+              disabled={refreshing || loading}
+              aria-label="Refresh entries"
+              title="Refresh entries"
+              className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-700 transition-colors disabled:opacity-50"
+            >
+              <RefreshCw
+                size={18}
+                className={refreshing ? 'animate-spin' : ''}
+              />
+            </button>
+          )}
         </div>
       </div>
 
@@ -460,6 +680,7 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
               onClick={() => {
                 setSelectedHostelId(null);
                 setSelectedHostelName('');
+                setSelectedHostelCutoff(null);
                 setSelectedDate(null);
                 setError(null);
               }}
@@ -675,17 +896,27 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
                         key={student.id}
                         className="flex items-center gap-2 rounded-lg bg-emerald-50 border border-emerald-100 px-3 py-2"
                       >
-                        <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
+                        {student.is_alumni ? (
+                          <GraduationCap className="h-4 w-4 text-violet-500 shrink-0" />
+                        ) : (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
+                        )}
 
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-medium text-slate-800">
                             {student.full_name}
                           </p>
 
-                          {student.room_no && (
-                            <p className="text-[11px] text-slate-500">
-                              Room {student.room_no}
+                          {student.is_alumni ? (
+                            <p className="text-[11px] text-violet-600">
+                              Alumni
                             </p>
+                          ) : (
+                            student.room_no && (
+                              <p className="text-[11px] text-slate-500">
+                                Room {student.room_no}
+                              </p>
+                            )
                           )}
                         </div>
                       </div>
@@ -706,17 +937,27 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
                         key={student.id}
                         className="flex items-center gap-2 rounded-lg bg-rose-50 border border-rose-100 px-3 py-2"
                       >
-                        <XCircle className="h-4 w-4 text-rose-400 shrink-0" />
+                        {student.is_alumni ? (
+                          <GraduationCap className="h-4 w-4 text-violet-500 shrink-0" />
+                        ) : (
+                          <XCircle className="h-4 w-4 text-rose-400 shrink-0" />
+                        )}
 
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-medium text-slate-800">
                             {student.full_name}
                           </p>
 
-                          {student.room_no && (
-                            <p className="text-[11px] text-slate-500">
-                              Room {student.room_no}
+                          {student.is_alumni ? (
+                            <p className="text-[11px] text-violet-600">
+                              Alumni
                             </p>
+                          ) : (
+                            student.room_no && (
+                              <p className="text-[11px] text-slate-500">
+                                Room {student.room_no}
+                              </p>
+                            )
                           )}
                         </div>
                       </div>
@@ -731,8 +972,3 @@ export function EntriesPage({ onBack }: EntriesPageProps) {
     </div>
   );
 }
-
-// End of EntriesPage.tsx
-// Existing student counting and database structure preserved.
-// Full project build and live Supabase data require local verification.
-// Run: npm.cmd run build

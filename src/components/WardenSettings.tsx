@@ -54,7 +54,7 @@ export function WardenSettings({ hostel, onSignOut, onDataChange }: WardenSettin
             <ShieldCheck className="h-8 w-8 text-teal-600" />
           </div>
           <div>
-            <p className="text-base font-bold text-slate-900">Warden</p>
+            <p className="text-base font-bold text-slate-900">Usthad</p>
             <p className="text-xs text-slate-500">{hostel.name}</p>
           </div>
         </div>

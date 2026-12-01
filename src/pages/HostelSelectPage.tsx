@@ -56,7 +56,7 @@ export function HostelSelectPage({ role, onBack, onSelectHostel }: HostelSelectP
           </div>
           <h1 className="text-2xl font-bold text-slate-900">Select Your Hostel</h1>
           <p className="mt-1 text-sm text-slate-500">
-            {isWarden ? 'Choose your hostel to sign in as warden.' : 'Choose your hostel to sign in as a student.'}
+            {isWarden ? 'Choose your hostel to sign in as Usthad.' : 'Choose your hostel to sign in as a student.'}
           </p>
         </div>
 

@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ChevronLeft,
   KeyRound,
@@ -45,6 +45,14 @@ type ManagedStudent = {
   hostel_id: string;
   hostel_name: string;
   room_no: string | null;
+};
+
+type ManagedWarden = {
+  id: string;
+  email: string;
+  hostel_id: string;
+  hostel_name: string;
+  created_at: string;
 };
 
 export function AdminPage({ onBack }: AdminPageProps) {
@@ -160,7 +168,7 @@ export function AdminPage({ onBack }: AdminPageProps) {
             </h1>
 
             <p className="mt-1 text-sm text-slate-500">
-              Sign in to manage hostels, wardens and students.
+              Sign in to manage hostels, Usthads and students.
             </p>
           </div>
 
@@ -258,7 +266,7 @@ export function AdminPage({ onBack }: AdminPageProps) {
           </h1>
 
           <p className="mt-1 text-sm text-slate-500">
-            Manage hostels, wardens and student accounts.
+            Manage hostels, Usthads and student accounts.
           </p>
         </div>
 
@@ -284,7 +292,7 @@ export function AdminPage({ onBack }: AdminPageProps) {
             }`}
           >
             <ShieldCheck size={15} />
-            Wardens
+            Usthads
           </button>
 
           <button
@@ -542,7 +550,7 @@ function HostelsTab({
               <div className="flex-1">
                 <h3 className="text-base font-bold text-slate-900">Delete Hostel?</h3>
                 <p className="mt-1 text-xs text-slate-500">
-                  Are you sure you want to delete <span className="font-semibold text-slate-700">{deleteConfirmHostel.name}</span>? This will permanently remove the hostel along with all associated wardens, students, and attendance records.
+                  Are you sure you want to delete <span className="font-semibold text-slate-700">{deleteConfirmHostel.name}</span>? This will permanently remove the hostel along with all associated Usthads, students, and attendance records.
                 </p>
               </div>
             </div>
@@ -596,6 +604,60 @@ function WardensTab({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
+  const [wardens, setWardens] = useState<ManagedWarden[]>([]);
+  const [loadingWardens, setLoadingWardens] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [deletingWardenId, setDeletingWardenId] = useState<string | null>(null);
+  const [deleteConfirmWarden, setDeleteConfirmWarden] =
+    useState<ManagedWarden | null>(null);
+
+  const wardenAdminFunctionUrl =
+    `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-warden-management`;
+
+  const callWardenAdminFunction = useCallback(
+    async (body: Record<string, unknown>) => {
+      const response = await fetch(wardenAdminFunctionUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+          'X-Admin-Session': admin.sessionToken,
+        },
+        body: JSON.stringify(body),
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(data.error || 'Admin request failed.');
+      }
+
+      return data;
+    },
+    [admin.sessionToken, wardenAdminFunctionUrl]
+  );
+
+  const loadWardens = useCallback(async () => {
+    setLoadingWardens(true);
+    setListError(null);
+
+    try {
+      const data = await callWardenAdminFunction({ action: 'list' });
+      setWardens(data.wardens || []);
+    } catch (err) {
+      setListError(
+        err instanceof Error ? err.message : 'Could not load Usthads.'
+      );
+    } finally {
+      setLoadingWardens(false);
+    }
+  }, [callWardenAdminFunction]);
+
+  useEffect(() => {
+    loadWardens();
+  }, [loadWardens]);
+
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
@@ -627,13 +689,14 @@ function WardensTab({
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.error || 'Failed to create warden');
+        throw new Error(data.error || 'Failed to create Usthad');
       }
 
-      setSuccess(`Warden account created for ${email}. They can now sign in.`);
+      setSuccess(`Usthad account created for ${email}. They can now sign in.`);
       setEmail('');
       setPassword('');
       setHostelId('');
+      await loadWardens();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong');
     } finally {
@@ -641,8 +704,39 @@ function WardensTab({
     }
   }
 
+  async function handleDeleteWarden(warden: ManagedWarden) {
+    setDeletingWardenId(warden.id);
+    setListError(null);
+    setSuccess(null);
+
+    try {
+      await callWardenAdminFunction({
+        action: 'delete',
+        wardenId: warden.id,
+      });
+
+      setWardens((prev) => prev.filter((item) => item.id !== warden.id));
+      setDeleteConfirmWarden(null);
+      setSuccess(
+        `Usthad account ${warden.email || warden.hostel_name} was deleted successfully.`
+      );
+    } catch (err) {
+      setListError(
+        err instanceof Error ? err.message : 'Failed to delete Usthad account.'
+      );
+    } finally {
+      setDeletingWardenId(null);
+    }
+  }
+
+  const filteredWardens = wardens.filter((warden) =>
+    `${warden.email} ${warden.hostel_name}`
+      .toLowerCase()
+      .includes(search.toLowerCase())
+  );
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       {success && (
         <div className="rounded-xl bg-emerald-50 border border-emerald-100 px-4 py-3 flex items-center gap-2">
           <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" />
@@ -654,7 +748,7 @@ function WardensTab({
         <EmptyState
           icon={Building2}
           title="Add a hostel first"
-          description="You need at least one hostel before you can assign a warden. Switch to the Hostels tab."
+          description="You need at least one hostel before you can assign an Usthad. Switch to the Hostels tab."
         />
       ) : (
         <form onSubmit={handleSubmit} className="space-y-3">
@@ -680,26 +774,26 @@ function WardensTab({
           </div>
 
           <div>
-            <label className="label-text">Warden Email</label>
+            <label className="label-text">Usthad Email</label>
 
             <input
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="warden@example.com"
+              placeholder="usthad@example.com"
               className="input-field"
               required
             />
           </div>
 
           <div>
-            <label className="label-text">Warden Password</label>
+            <label className="label-text">Usthad Password</label>
 
             <input
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Set a password for the warden"
+              placeholder="Set a password for the Usthad"
               className="input-field"
               required
               minLength={6}
@@ -721,11 +815,153 @@ function WardensTab({
             ) : (
               <span className="flex items-center justify-center gap-2">
                 <UserPlus size={16} />
-                Create Warden Account
+                Create Usthad Account
               </span>
             )}
           </button>
         </form>
+      )}
+
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-sm font-semibold text-slate-700">
+              Existing Usthads
+            </p>
+            <p className="text-xs text-slate-500">
+              {filteredWardens.length} Usthad account(s)
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={loadWardens}
+            disabled={loadingWardens}
+            className="rounded-xl border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+            title="Refresh Usthads"
+          >
+            <RefreshCw
+              size={16}
+              className={loadingWardens ? 'animate-spin' : ''}
+            />
+          </button>
+        </div>
+
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search email or hostel..."
+            className="input-field pl-9"
+          />
+        </div>
+
+        {listError && <ErrorBanner message={listError} />}
+
+        {loadingWardens ? (
+          <div className="flex justify-center py-6">
+            <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
+          </div>
+        ) : filteredWardens.length === 0 ? (
+          <EmptyState
+            icon={ShieldCheck}
+            title={wardens.length === 0 ? 'No Usthad accounts yet' : 'No Usthads found'}
+            description={
+              wardens.length === 0
+                ? 'Create an Usthad account above.'
+                : 'Try another search.'
+            }
+          />
+        ) : (
+          <div className="space-y-2">
+            {filteredWardens.map((warden) => (
+              <div
+                key={warden.id}
+                className="flex items-center gap-3 rounded-xl bg-white border border-slate-100 p-3"
+              >
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-teal-50">
+                  <ShieldCheck className="h-5 w-5 text-teal-600" />
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold text-slate-900">
+                    {warden.email || 'No email found'}
+                  </p>
+                  <p className="truncate text-xs text-slate-500">
+                    {warden.hostel_name}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirmWarden(warden)}
+                  disabled={deletingWardenId === warden.id}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors disabled:opacity-50"
+                  title={`Delete ${warden.email || 'Usthad'}`}
+                >
+                  {deletingWardenId === warden.id ? (
+                    <Loader2 size={16} className="animate-spin text-rose-500" />
+                  ) : (
+                    <Trash2 size={16} />
+                  )}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {deleteConfirmWarden && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 animate-fade-in">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl animate-scale-up space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
+                <AlertTriangle size={20} />
+              </div>
+              <div className="flex-1 min-w-0">
+                <h3 className="text-base font-bold text-slate-900">
+                  Delete Usthad?
+                </h3>
+                <p className="mt-1 text-xs text-slate-500 break-words">
+                  Are you sure you want to delete Usthad account{' '}
+                  <span className="font-semibold text-slate-700">
+                    {deleteConfirmWarden.email || deleteConfirmWarden.id}
+                  </span>{' '}
+                  for{' '}
+                  <span className="font-semibold text-slate-700">
+                    {deleteConfirmWarden.hostel_name}
+                  </span>
+                  ? They will immediately lose access to the Usthad dashboard.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmWarden(null)}
+                disabled={deletingWardenId !== null}
+                className="btn-secondary flex-1"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteWarden(deleteConfirmWarden)}
+                disabled={deletingWardenId !== null}
+                className="btn-primary flex-1 bg-rose-600 hover:bg-rose-700 border-rose-600 focus:ring-rose-500"
+              >
+                {deletingWardenId ? (
+                  <span className="flex items-center justify-center gap-1.5">
+                    <Loader2 size={14} className="animate-spin" /> Deleting...
+                  </span>
+                ) : (
+                  'Delete'
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

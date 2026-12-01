@@ -193,7 +193,7 @@ export function StudentCalendar({
 
         if ((data || []).length !== selectedDates.length) {
           throw new Error(
-            'Some dates could not be cancelled. Check the cutoff or contact the warden.'
+            'Some dates could not be cancelled. Check the cutoff or contact the Usthad.'
           );
         }
       }

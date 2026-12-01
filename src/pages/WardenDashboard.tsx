@@ -75,6 +75,130 @@ export function WardenDashboard() {
 
   }, [warden, hostel]);
 
+  useEffect(() => {
+    if (activeTab === 'fees' && warden && hostel) {
+      loadData();
+    }
+  }, [activeTab]);
+
+
+  // Load all absences with pagination so older months (e.g. for bills/PDF)
+  // are never truncated by PostgREST's 1,000-row limit.
+
+  async function loadAbsences(
+    studentIds: string[]
+  ): Promise<Absence[]> {
+
+    if (studentIds.length === 0) {
+      return [];
+    }
+
+    const records: Absence[] = [];
+    const batchSize = 150;
+    const pageSize = 1000;
+
+    for (let i = 0; i < studentIds.length; i += batchSize) {
+
+      const batchIds = studentIds.slice(i, i + batchSize);
+      let offset = 0;
+
+      while (true) {
+
+        const { data, error } = await supabase
+          .from('absences')
+          .select('*, student_id')
+          .in('student_id', batchIds)
+          .order('absent_date', { ascending: false })
+          .order('id', { ascending: true })
+          .range(offset, offset + pageSize - 1);
+
+        if (error) {
+          throw new Error(error.message);
+        }
+
+        const page = data || [];
+        records.push(...page);
+
+        if (page.length === 0) {
+          break;
+        }
+
+        offset += page.length;
+      }
+    }
+
+    return records;
+  }
+
+  async function loadBills(
+    hostelId: string
+  ): Promise<Bill[]> {
+
+    const records: Bill[] = [];
+    const pageSize = 1000;
+    let offset = 0;
+
+    while (true) {
+
+      const { data, error } = await supabase
+        .from('bills')
+        .select('*')
+        .eq('hostel_id', hostelId)
+        .order('month', { ascending: false })
+        .order('id', { ascending: true })
+        .range(offset, offset + pageSize - 1);
+
+      if (error) {
+        throw new Error(error.message);
+      }
+
+      const page = data || [];
+      records.push(...page);
+
+      if (page.length === 0) {
+          break;
+        }
+
+        offset += page.length;
+    }
+
+    return records;
+  }
+
+  async function loadExpenseItems(
+    hostelId: string
+  ): Promise<ExpenseItem[]> {
+
+    const records: ExpenseItem[] = [];
+    const pageSize = 1000;
+    let offset = 0;
+
+    while (true) {
+
+      const { data, error } = await supabase
+        .from('expense_items')
+        .select('*')
+        .eq('hostel_id', hostelId)
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(offset, offset + pageSize - 1);
+
+      if (error) {
+        throw new Error(error.message);
+      }
+
+      const page = data || [];
+      records.push(...page);
+
+      if (page.length === 0) {
+          break;
+        }
+
+        offset += page.length;
+    }
+
+    return records;
+  }
 
   // Load all alumni attendance records
 
@@ -87,55 +211,57 @@ export function WardenDashboard() {
     }
 
     const records: AlumniAttendance[] = [];
-
+    const batchSize = 150;
     const pageSize = 500;
 
-    let offset = 0;
+    for (let i = 0; i < studentIds.length; i += batchSize) {
 
-    while (true) {
+      const batchIds = studentIds.slice(i, i + batchSize);
+      let offset = 0;
 
-      const { data, error } = await supabase
+      while (true) {
 
-        .from('alumni_attendance')
+        const { data, error } = await supabase
 
-        .select('student_id, present_date')
+          .from('alumni_attendance')
 
-        .in('student_id', studentIds)
+          .select('student_id, present_date')
 
-        .order('student_id', {
-          ascending: true,
-        })
+          .in('student_id', batchIds)
 
-        .order('present_date', {
-          ascending: true,
-        })
+          .order('student_id', {
+            ascending: true,
+          })
 
-        .range(
-          offset,
-          offset + pageSize - 1
-        );
+          .order('present_date', {
+            ascending: true,
+          })
+
+          .range(
+            offset,
+            offset + pageSize - 1
+          );
 
 
-      if (error) {
+        if (error) {
 
-        throw new Error(error.message);
+          throw new Error(error.message);
+
+        }
+
+
+        const page = data || [];
+
+        records.push(...page);
+
+
+        if (page.length === 0) {
+          break;
+        }
+
+        offset += page.length;
 
       }
-
-
-      const page = data || [];
-
-      records.push(...page);
-
-
-      if (page.length < pageSize) {
-
-        break;
-
-      }
-
-
-      offset += pageSize;
 
     }
 
@@ -146,14 +272,11 @@ export function WardenDashboard() {
 
 
 
-  // Load dashboard data
+  // Fetch a complete snapshot for dashboard and PDF export.
 
-  async function loadData() {
+  async function loadReportData() {
 
-    if (!warden || !hostel) return;
-
-
-    try {
+    if (!warden || !hostel) throw new Error('Hostel session is unavailable.');
 
       const {
         data: studentRows,
@@ -202,13 +325,13 @@ export function WardenDashboard() {
 
       const [
 
-        absencesRes,
+        absenceRows,
 
-        billsRes,
+        billRows,
 
         leavesRes,
 
-        expenseRes,
+        expenseRows,
 
         menuRes,
 
@@ -217,41 +340,14 @@ export function WardenDashboard() {
       ] = await Promise.all([
 
 
-        // Existing attendance records
+        // Existing attendance records (paginated)
 
-        studentIds.length > 0
-
-          ? supabase
-
-              .from('absences')
-
-              .select('*, student_id')
-
-              .in('student_id', studentIds)
-
-              .order('absent_date', {
-                ascending: false,
-              })
-
-          : Promise.resolve({
-              data: [],
-              error: null,
-            }),
+        loadAbsences(studentIds),
 
 
-        // Existing monthly bills
+        // Existing monthly bills (paginated)
 
-        supabase
-
-          .from('bills')
-
-          .select('*')
-
-          .eq('hostel_id', hostel.id)
-
-          .order('month', {
-            ascending: false,
-          }),
+        loadBills(hostel.id),
 
 
         // Existing mess leaves
@@ -269,19 +365,9 @@ export function WardenDashboard() {
           }),
 
 
-        // Existing expenses
+        // Existing expenses (paginated)
 
-        supabase
-
-          .from('expense_items')
-
-          .select('*')
-
-          .eq('hostel_id', hostel.id)
-
-          .order('created_at', {
-            ascending: true,
-          }),
+        loadExpenseItems(hostel.id),
 
 
         // Existing menu items
@@ -308,13 +394,7 @@ export function WardenDashboard() {
 
       const queryError =
 
-        absencesRes.error ||
-
-        billsRes.error ||
-
         leavesRes.error ||
-
-        expenseRes.error ||
 
         menuRes.error;
 
@@ -328,54 +408,34 @@ export function WardenDashboard() {
       }
 
 
-      setStudents(studentList);
-
-      setAbsences(
-        absencesRes.data || []
-      );
-
-      setBills(
-        billsRes.data || []
-      );
-
-      setMessLeaves(
-        leavesRes.data || []
-      );
-
-      setExpenseItems(
-        expenseRes.data || []
-      );
-
-      setMenuItems(
-        menuRes.data || []
-      );
-
-      setAlumniAttendance(
-        alumniRows
-      );
-
-      setLoadError(null);
-
-      setDataReady(true);
-
-
-    } catch (err) {
-
-      setLoadError(
-
-        err instanceof Error
-
-          ? err.message
-
-          : 'Unable to load hostel data.'
-
-      );
-
-    }
-
+      return {
+        students: studentList,
+        absences: absenceRows,
+        bills: billRows,
+        messLeaves: leavesRes.data || [],
+        expenseItems: expenseRows,
+        menuItems: menuRes.data || [],
+        alumniAttendance: alumniRows,
+      };
   }
 
-
+  async function loadData() {
+    if (!warden || !hostel) return;
+    try {
+      const snapshot = await loadReportData();
+      setStudents(snapshot.students);
+      setAbsences(snapshot.absences);
+      setBills(snapshot.bills);
+      setMessLeaves(snapshot.messLeaves);
+      setExpenseItems(snapshot.expenseItems);
+      setMenuItems(snapshot.menuItems);
+      setAlumniAttendance(snapshot.alumniAttendance);
+      setLoadError(null);
+      setDataReady(true);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Unable to load hostel data.');
+    }
+  }
 
   return (
 
@@ -404,7 +464,7 @@ export function WardenDashboard() {
 
               <p className="text-sm font-bold text-slate-900">
 
-                Warden Panel
+                Usthad Panel
 
               </p>
 
@@ -608,6 +668,8 @@ export function WardenDashboard() {
             expenseItems={expenseItems}
 
             onDataChange={loadData}
+
+            loadReportData={loadReportData}
 
           />
 

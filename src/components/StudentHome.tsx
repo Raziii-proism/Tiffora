@@ -533,7 +533,7 @@ export function StudentHome({
 
           <p className="mt-3 text-xs text-slate-500">
             Changes must be made before {cutoffLabel}
-            {' '}on the previous day. Contact the warden
+            {' '}on the previous day. Contact the Usthad
             if you need to correct a locked date.
           </p>
 

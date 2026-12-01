@@ -15,3 +15,6 @@ verify_jwt = false
 
 [functions.verify-admin]
 verify_jwt = false
+
+[functions.admin-warden-management]
+verify_jwt = false

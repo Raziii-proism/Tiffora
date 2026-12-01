@@ -88,7 +88,7 @@ export function StudentMenu({ menuItems }: StudentMenuProps) {
         <div className="card text-center py-10">
           <ChefHat className="h-10 w-10 mx-auto text-slate-300" />
           <p className="mt-3 text-sm font-semibold text-slate-600">No menu set for {DAYS[selectedDay]}</p>
-          <p className="text-xs text-slate-400 mt-1">The warden hasn't added a menu for this day yet.</p>
+          <p className="text-xs text-slate-400 mt-1">The Usthad hasn't added a menu for this day yet.</p>
         </div>
       ) : (
         <div className="space-y-3">

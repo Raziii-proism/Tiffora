@@ -38,12 +38,12 @@ export function WardenAuthPage({ hostel, onBack, onSuccess }: WardenAuthPageProp
 
       if (!wardenRow) {
         await supabase.auth.signOut();
-        throw new Error('This account is not a warden. Use the Student login instead.');
+        throw new Error('This account is not an Usthad. Use the Student login instead.');
       }
 
       if (hostel && wardenRow.hostel_id !== hostel.id) {
         await supabase.auth.signOut();
-        throw new Error('This warden account does not belong to the selected hostel.');
+        throw new Error('This Usthad account does not belong to the selected hostel.');
       }
 
       onSuccess();
@@ -73,7 +73,7 @@ export function WardenAuthPage({ hostel, onBack, onSuccess }: WardenAuthPageProp
           <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-teal-600 shadow-lg shadow-teal-600/25">
             <ShieldCheck className="h-8 w-8 text-white" strokeWidth={2.5} />
           </div>
-          <h1 className="text-2xl font-bold text-slate-900">Warden Login</h1>
+          <h1 className="text-2xl font-bold text-slate-900">Usthad Login</h1>
           <p className="mt-1 text-sm text-slate-500">
             Sign in to manage your hostel mess
           </p>
@@ -92,7 +92,7 @@ export function WardenAuthPage({ hostel, onBack, onSuccess }: WardenAuthPageProp
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="warden@example.com"
+              placeholder="usthad@example.com"
               className="input-field"
               required
             />
@@ -119,7 +119,7 @@ export function WardenAuthPage({ hostel, onBack, onSuccess }: WardenAuthPageProp
 
         <div className="mt-6 rounded-xl bg-teal-50 border border-teal-100 px-4 py-3">
           <p className="text-xs text-teal-700">
-            Don't have a warden account? Wardens are created by the app admin. Contact the app owner to get your account set up.
+            Don't have an Usthad account? Usthads are created by the app admin. Contact the app owner to get your account set up.
           </p>
         </div>
       </div>

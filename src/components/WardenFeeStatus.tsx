@@ -33,80 +33,40 @@ import {
   dateRange,
 } from '@/lib/utils';
 
-import { dayKey } from '@/lib/alumniAttendance';
 import { EmptyState, ErrorBanner } from '@/components/Feedback';
 
 const BILLING_DAYS = 31;
 
-type WardenFeeStatusProps = {
+type BillingSnapshot = {
   students: Student[];
   bills: Bill[];
   absences: Absence[];
   alumniAttendance: AlumniAttendance[];
   messLeaves: MessLeave[];
-  hostel: Hostel;
   expenseItems: ExpenseItem[];
-  onDataChange: () => void | Promise<void>;
 };
 
-export function WardenFeeStatus({
-  students,
-  bills,
-  absences,
-  alumniAttendance,
-  messLeaves,
-  hostel,
-  expenseItems,
-  onDataChange,
-}: WardenFeeStatusProps) {
+// Format local calendar dates without converting midnight to UTC.
+function localBillingDate(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
 
+function billingPeriod(year: number, month: number) {
+  const monthFirstStr = `${year}-${String(month + 1).padStart(2, '0')}-01`;
+  const monthEndStr = localBillingDate(new Date(year, month + 1, 0));
+  const billingStart = localBillingDate(new Date(year, month, getDaysInMonth(year, month) - BILLING_DAYS + 1));
+  return { monthFirstStr, monthEndStr, billingStart };
+}
+
+// The screen and the PDF preview both use this same calculation.
+function calculateBilling(
+  { students, bills, absences, alumniAttendance, messLeaves, expenseItems }: BillingSnapshot,
+  year: number,
+  month: number,
+) {
+  const { monthFirstStr, monthEndStr, billingStart } = billingPeriod(year, month);
   const now = new Date();
-
-  const [viewMonth, setViewMonth] = useState(now.getMonth());
-  const [viewYear, setViewYear] = useState(now.getFullYear());
-
-  const [error, setError] = useState<string | null>(null);
-  const [genResult, setGenResult] = useState<string | null>(null);
-  const [generating, setGenerating] = useState(false);
-  const [resetting, setResetting] = useState(false);
-  const [downloading, setDownloading] = useState(false);
-  const [updatingBillId, setUpdatingBillId] = useState<string | null>(null);
-
-  const month = viewMonth;
-  const year = viewYear;
-
-  const isCurrentMonth =
-    month === now.getMonth() &&
-    year === now.getFullYear();
-
-  const monthFirstStr =
-    `${year}-${String(month + 1).padStart(2, '0')}-01`;
-
-  const daysInMonth = getDaysInMonth(year, month);
-
-  const monthEndStr = dayKey(
-    new Date(year, month + 1, 0)
-  );
-
-  const billingStart = dayKey(
-    new Date(
-      year,
-      month,
-      daysInMonth - BILLING_DAYS + 1
-    )
-  );
-
-  const busy =
-    generating || resetting || updatingBillId !== null;
-
-  function shiftMonth(delta: number) {
-    const date = new Date(year, month + delta, 1);
-
-    setViewMonth(date.getMonth());
-    setViewYear(date.getFullYear());
-    setError(null);
-    setGenResult(null);
-  }
+  const isCurrentMonth = year === now.getFullYear() && month === now.getMonth();
 
   // =====================================================
   // STUDENT CLASSIFICATION
@@ -139,8 +99,8 @@ export function WardenFeeStatus({
   const monthAbsences = absences.filter(
     (a) =>
       permanentIds.has(a.student_id) &&
-      a.absent_date >= billingStart &&
-      a.absent_date <= monthEndStr
+      a.absent_date.slice(0, 10) >= billingStart &&
+      a.absent_date.slice(0, 10) <= monthEndStr
   );
 
   const messLeaveDates = new Set<string>();
@@ -173,14 +133,14 @@ export function WardenFeeStatus({
   const validAlumniAttendance = alumniAttendance.filter(
     (a) =>
       alumniIds.has(a.student_id) &&
-      a.present_date >= monthFirstStr &&
-      a.present_date <= monthEndStr &&
-      !messLeaveDates.has(a.present_date)
+      a.present_date.slice(0, 10) >= monthFirstStr &&
+      a.present_date.slice(0, 10) <= monthEndStr &&
+      !messLeaveDates.has(a.present_date.slice(0, 10))
   );
 
   const alumniPresentDays = new Set(
     validAlumniAttendance.map(
-      (a) => `${a.student_id}/${a.present_date}`
+      (a) => `${a.student_id}/${a.present_date.slice(0, 10)}`
     )
   ).size;
 
@@ -201,7 +161,7 @@ export function WardenFeeStatus({
             (a) => a.student_id === student.id
           )
           .map(
-            (a) => a.present_date
+            (a) => a.present_date.slice(0, 10)
           )
       );
 
@@ -230,7 +190,7 @@ export function WardenFeeStatus({
   // =====================================================
 
   const monthExpenseItems = expenseItems.filter(
-    (item) => item.month === monthFirstStr
+    (item) => item.month.slice(0, 10) === monthFirstStr
   );
 
   const expenseByType = monthExpenseItems.reduce(
@@ -273,7 +233,7 @@ export function WardenFeeStatus({
   const roomRentPerStudent = Math.ceil(roomRentTotal);
 
   const currentMonthBills = bills.filter(
-    (b) => b.month === monthFirstStr
+    (b) => b.month.slice(0, 10) === monthFirstStr
   );
 
   // =====================================================
@@ -371,6 +331,104 @@ export function WardenFeeStatus({
       status: bill?.status || 'unpaid',
     };
   });
+
+  return {
+    permanentCount,
+    alumniCount,
+    permanentPresentDays,
+    alumniPresentDays,
+    totalPresentDays,
+    messBillTotal,
+    commonBillTotal,
+    allowanceTotal,
+    roomRentTotal,
+    totalExpense,
+    messPerDayCost,
+    commonBillPerStudent,
+    allowancePerStudent,
+    roomRentPerStudent,
+    currentMonthBills,
+    studentFeeStatus,
+    recordedAbsences: monthAbsences.length,
+  };
+}
+
+type WardenFeeStatusProps = {
+  students: Student[];
+  bills: Bill[];
+  absences: Absence[];
+  alumniAttendance: AlumniAttendance[];
+  messLeaves: MessLeave[];
+  hostel: Hostel;
+  expenseItems: ExpenseItem[];
+  onDataChange: () => void | Promise<void>;
+  loadReportData: () => Promise<BillingSnapshot>;
+};
+
+export function WardenFeeStatus({
+  students,
+  bills,
+  absences,
+  alumniAttendance,
+  messLeaves,
+  hostel,
+  expenseItems,
+  onDataChange,
+  loadReportData,
+}: WardenFeeStatusProps) {
+
+  const now = new Date();
+
+  const [viewMonth, setViewMonth] = useState(now.getMonth());
+  const [viewYear, setViewYear] = useState(now.getFullYear());
+
+  const [error, setError] = useState<string | null>(null);
+  const [genResult, setGenResult] = useState<string | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [updatingBillId, setUpdatingBillId] = useState<string | null>(null);
+
+  const month = viewMonth;
+  const year = viewYear;
+
+  const isCurrentMonth =
+    month === now.getMonth() &&
+    year === now.getFullYear();
+
+  const { monthFirstStr, monthEndStr, billingStart } = billingPeriod(year, month);
+
+  const busy =
+    generating || resetting || updatingBillId !== null;
+
+  function shiftMonth(delta: number) {
+    const date = new Date(year, month + delta, 1);
+
+    setViewMonth(date.getMonth());
+    setViewYear(date.getFullYear());
+    setError(null);
+    setGenResult(null);
+  }
+
+  const {
+    permanentCount,
+    alumniCount,
+    permanentPresentDays,
+    alumniPresentDays,
+    totalPresentDays,
+    messBillTotal,
+    commonBillTotal,
+    allowanceTotal,
+    roomRentTotal,
+    totalExpense,
+    messPerDayCost,
+    commonBillPerStudent,
+    allowancePerStudent,
+    roomRentPerStudent,
+    currentMonthBills,
+    studentFeeStatus,
+    recordedAbsences,
+  } = calculateBilling({ students, bills, absences, alumniAttendance, messLeaves, expenseItems }, year, month);
 
   const totalCollected = currentMonthBills
     .filter((b) => b.status === 'paid')
@@ -594,60 +652,50 @@ export function WardenFeeStatus({
 
       const autoTable = autoTableModule.default;
 
-      const selectedBills = bills.filter(
-        (b) => b.month === monthKey
-      );
+      // Refresh from Supabase before exporting; never use stale dashboard attendance.
+      const snapshot = await loadReportData();
+      const [pdfYear, pdfMonth] = monthKey.split('-').map(Number);
+      if (!Number.isInteger(pdfYear) || pdfMonth < 1 || pdfMonth > 12 || !Number.isInteger(pdfMonth)) {
+        throw new Error('Invalid billing month.');
+      }
+      const monthLabel = `${getMonthName(pdfMonth - 1)} ${pdfYear}`;
+      const report = calculateBilling(snapshot, pdfYear, pdfMonth - 1);
+      const selectedBills = report.currentMonthBills;
 
-      const [pdfYear, pdfMonth] =
-        monthKey.split('-').map(Number);
-
-      const monthLabel =
-        `${getMonthName(pdfMonth - 1)} ${pdfYear}`;
-
-      const rows = selectedBills.length > 0
-
+      // Generated bills are financial records: keep their saved values and payment status.
+      // If there are no generated bills, calculate each student's preview from fresh attendance.
+      const rows = (selectedBills.length > 0
         ? selectedBills.map((bill) => {
-
-            const student = students.find(
-              (s) => s.id === bill.student_id
-            );
-
+            const student = snapshot.students.find((s) => s.id === bill.student_id);
             return {
-              name:
-                (student?.full_name || 'Unknown Student') +
-                (student?.is_alumni ? ' (Alumni)' : ''),
-
-              days: bill.present_days,
-              mess: Number(bill.mess_amount || 0),
-              common: Number(bill.common_amount || 0),
-              allowance: Number(bill.allowance_amount || 0),
-              room: Number(bill.room_rent_amount || 0),
+              name: (student?.full_name || 'Unknown Student') + (student?.is_alumni ? ' (Alumni)' : ''),
+              days: Number(bill.present_days),
+              mess: Number(bill.mess_amount ?? 0),
+              common: Number(bill.common_amount ?? 0),
+              allowance: Number(bill.allowance_amount ?? 0),
+              room: Number(bill.room_rent_amount ?? 0),
               amount: Number(bill.amount),
               status: bill.status,
             };
-
           })
-
-        : monthKey === monthFirstStr
-
-          ? studentFeeStatus.map((s) => ({
-              name:
-                s.student.full_name +
-                (s.student.is_alumni ? ' (Alumni)' : ''),
-
-              days: s.presentDays,
-              mess: s.messPortion,
-              common: s.commonPortion,
-              allowance: s.allowancePortion,
-              room: s.roomPortion,
-              amount: s.amount,
-              status: s.status,
-            }))
-
-          : [];
+        : report.studentFeeStatus.map((s) => ({
+            name: s.student.full_name + (s.student.is_alumni ? ' (Alumni)' : ''),
+            days: Number(s.presentDays),
+            mess: Number(s.messPortion),
+            common: Number(s.commonPortion),
+            allowance: Number(s.allowancePortion),
+            room: Number(s.roomPortion),
+            amount: Number(s.amount),
+            status: s.status,
+          })))
+        .sort((a, b) => a.name.localeCompare(b.name));
 
       if (rows.length === 0) {
         throw new Error('No bills available to export.');
+      }
+
+      if (rows.some((row) => ![row.days, row.mess, row.common, row.allowance, row.room, row.amount].every(Number.isFinite))) {
+        throw new Error('Invalid attendance or bill amount. Please check the source records.');
       }
 
       const fmt = (value: number) =>
@@ -670,25 +718,25 @@ export function WardenFeeStatus({
 
       doc.text(
         `Monthly Bill Report - ${monthLabel}` +
-        (selectedBills.length === 0 ? ' (Preview)' : ''),
+        (selectedBills.length === 0 ? ` (Preview - ${report.recordedAbsences} absence records)` : ''),
         14,
         29
       );
 
       const total = rows.reduce(
-        (sum, row) => sum + row.amount,
+        (sum, row) => sum + Math.ceil(row.amount),
         0
       );
 
       const collected = rows
         .filter((row) => row.status === 'paid')
         .reduce(
-          (sum, row) => sum + row.amount,
+          (sum, row) => sum + Math.ceil(row.amount),
           0
         );
 
       const roomRent = rows.reduce(
-        (sum, row) => sum + row.room,
+        (sum, row) => sum + Math.ceil(row.room),
         0
       );
 
@@ -944,6 +992,11 @@ export function WardenFeeStatus({
             <span className="font-semibold">
               {permanentPresentDays}
             </span>
+          </div>
+
+          <div className="flex justify-between">
+            <span className="text-slate-400">Recorded Absences</span>
+            <span className="font-semibold">{recordedAbsences}</span>
           </div>
 
           <div className="flex justify-between">

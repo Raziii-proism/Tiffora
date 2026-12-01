@@ -43,7 +43,7 @@ export function LandingPage({ onSelectWarden, onSelectStudent, onSelectAdmin, on
               <ShieldCheck className="h-7 w-7 text-teal-600" strokeWidth={2.5} />
             </div>
             <div className="flex-1 text-left">
-              <p className="text-base font-bold text-slate-900">Warden</p>
+              <p className="text-base font-bold text-slate-900">Usthad</p>
               <p className="text-xs text-slate-500">Manage students, fees & attendance</p>
             </div>
             <ChevronRight className="h-5 w-5 text-slate-300 group-hover:text-teal-500 transition-colors" />
