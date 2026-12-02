@@ -35,7 +35,6 @@ import {
 } from '@/lib/utils';
 
 import {
-  billingDates,
   monthDates,
 } from '@/lib/alumniAttendance';
 
@@ -446,18 +445,8 @@ export function WardenHome({
 
 
   // =====================================================
-  // EXISTING 31-DAY BILLING PREVIEW
+  // CALENDAR MONTH BILLING PREVIEW
   // =====================================================
-
-  const selectedBillingDates = new Set(
-
-    billingDates(
-      selYear,
-      selMonthIndex
-    )
-
-  );
-
 
   const selectedCalendarDates = new Set(
 
@@ -473,7 +462,7 @@ export function WardenHome({
 
     (a) =>
       permanentIds.has(a.student_id) &&
-      selectedBillingDates.has(a.absent_date)
+      selectedCalendarDates.has(a.absent_date)
 
   );
 
@@ -482,15 +471,15 @@ export function WardenHome({
     Array.from(messLeaveDates)
 
       .filter(
-        (d) => selectedBillingDates.has(d)
+        (d) => selectedCalendarDates.has(d)
       ).length;
 
 
-  // Preserve permanent student billing arithmetic.
+  // Use the same calendar month as the attendance page.
 
   const selPermanentPresentDays =
 
-    permanentCount * 31
+    permanentCount * selectedCalendarDates.size
 
     - selMonthAbsences.length
 
