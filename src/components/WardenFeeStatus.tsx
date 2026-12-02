@@ -35,8 +35,6 @@ import {
 
 import { EmptyState, ErrorBanner } from '@/components/Feedback';
 
-const BILLING_DAYS = 31;
-
 type BillingSnapshot = {
   students: Student[];
   bills: Bill[];
@@ -54,8 +52,9 @@ function localBillingDate(date: Date): string {
 function billingPeriod(year: number, month: number) {
   const monthFirstStr = `${year}-${String(month + 1).padStart(2, '0')}-01`;
   const monthEndStr = localBillingDate(new Date(year, month + 1, 0));
-  const billingStart = localBillingDate(new Date(year, month, getDaysInMonth(year, month) - BILLING_DAYS + 1));
-  return { monthFirstStr, monthEndStr, billingStart };
+  const billingStart = monthFirstStr;
+  const daysInMonth = getDaysInMonth(year, month);
+  return { monthFirstStr, monthEndStr, billingStart, daysInMonth };
 }
 
 // The screen and the PDF preview both use this same calculation.
@@ -64,7 +63,7 @@ function calculateBilling(
   year: number,
   month: number,
 ) {
-  const { monthFirstStr, monthEndStr, billingStart } = billingPeriod(year, month);
+  const { monthFirstStr, monthEndStr, billingStart, daysInMonth } = billingPeriod(year, month);
   const now = new Date();
   const isCurrentMonth = year === now.getFullYear() && month === now.getMonth();
 
@@ -93,7 +92,7 @@ function calculateBilling(
 
   // =====================================================
   // PERMANENT STUDENT ATTENDANCE
-  // PRESERVE EXISTING 31-DAY CALCULATION
+  // USE THE ACTUAL CALENDAR MONTH
   // =====================================================
 
   const monthAbsences = absences.filter(
@@ -122,7 +121,7 @@ function calculateBilling(
   const messLeaveDayCount = messLeaveDates.size;
 
   const permanentPresentDays =
-    permanentCount * BILLING_DAYS
+    permanentCount * daysInMonth
     - monthAbsences.length
     - messLeaveDayCount * permanentCount;
 
@@ -178,7 +177,7 @@ function calculateBilling(
 
       daysByStudent.set(
         student.id,
-        BILLING_DAYS
+        daysInMonth
           - studentAbsences
           - messLeaveDayCount
       );
@@ -396,7 +395,7 @@ export function WardenFeeStatus({
     month === now.getMonth() &&
     year === now.getFullYear();
 
-  const { monthFirstStr, monthEndStr, billingStart } = billingPeriod(year, month);
+  const { monthFirstStr, monthEndStr, billingStart, daysInMonth } = billingPeriod(year, month);
 
   const busy =
     generating || resetting || updatingBillId !== null;
@@ -1119,7 +1118,7 @@ export function WardenFeeStatus({
 
         <p className="mt-1 text-xs text-slate-500">
           Permanent: {billingStart} to {monthEndStr}
-          {' '}(31 days)
+          {' '}({daysInMonth} days)
         </p>
 
         {alumniCount > 0 && (
