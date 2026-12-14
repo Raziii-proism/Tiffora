@@ -10,6 +10,7 @@ import {
   Search,
   UserCheck,
   GraduationCap,
+  Download,
 } from 'lucide-react';
 
 import type {
@@ -17,6 +18,7 @@ import type {
   Student,
   MessLeave,
   AlumniAttendance,
+  Hostel,
 } from '@/lib/supabase';
 
 import { supabase } from '@/lib/supabase';
@@ -34,22 +36,36 @@ import {
   presentCount,
 } from '@/lib/alumniAttendance';
 
+import { downloadAttendanceCalendarPdf } from '@/lib/attendancePdf';
+
+
+type AttendanceSnapshot = {
+  students: Student[];
+  absences: Absence[];
+  messLeaves: MessLeave[];
+  alumniAttendance: AlumniAttendance[];
+};
+
 
 type WardenCalendarProps = {
+  hostel: Hostel;
   students: Student[];
   absences: Absence[];
   messLeaves: MessLeave[];
   alumniAttendance: AlumniAttendance[];
   onDataChange?: () => void;
+  loadReportData?: () => Promise<AttendanceSnapshot>;
 };
 
 
 export function WardenCalendar({
+  hostel,
   students,
   absences,
   messLeaves,
   alumniAttendance,
   onDataChange,
+  loadReportData,
 }: WardenCalendarProps) {
 
   const now = new Date();
@@ -76,6 +92,12 @@ export function WardenCalendar({
     useState<string | null>(null);
 
   const [error, setError] =
+    useState<string | null>(null);
+
+  const [downloading, setDownloading] =
+    useState(false);
+
+  const [downloadSuccess, setDownloadSuccess] =
     useState<string | null>(null);
 
 
@@ -198,6 +220,8 @@ export function WardenCalendar({
 
     setError(null);
 
+    setDownloadSuccess(null);
+
   }
 
 
@@ -315,6 +339,8 @@ export function WardenCalendar({
     setTogglingId(student.id);
 
     setError(null);
+
+    setDownloadSuccess(null);
 
 
     try {
@@ -436,6 +462,81 @@ export function WardenCalendar({
   }
 
 
+  // =====================================================
+  // DOWNLOAD ATTENDANCE PDF
+  // =====================================================
+
+  async function handleDownloadPDF(
+    targetStudentId?: string
+  ) {
+
+    if (downloading) return;
+
+    setDownloading(true);
+    setError(null);
+    setDownloadSuccess(null);
+
+    try {
+
+      // Fetch latest attendance records before generating PDF.
+      const snapshot = loadReportData
+        ? await loadReportData()
+        : {
+            students,
+            absences,
+            messLeaves,
+            alumniAttendance,
+          };
+
+      const targetStudents = targetStudentId
+        ? snapshot.students.filter(
+            (s) => s.id === targetStudentId
+          )
+        : snapshot.students;
+
+      if (targetStudentId && targetStudents.length === 0) {
+        throw new Error(
+          'Selected student was not found in the latest records.'
+        );
+      }
+
+      if (targetStudents.length === 0) {
+        throw new Error('No students available to export.');
+      }
+
+      await downloadAttendanceCalendarPdf({
+        hostelName: hostel.name,
+        year,
+        month,
+        students: targetStudents,
+        absences: snapshot.absences,
+        alumniAttendance: snapshot.alumniAttendance,
+        messLeaves: snapshot.messLeaves,
+        singleStudentMode: Boolean(targetStudentId),
+      });
+
+      setDownloadSuccess(
+        targetStudentId
+          ? `Downloaded latest ${getMonthName(month)} ${year} PDF for ${targetStudents[0].full_name}.`
+          : `Downloaded latest ${getMonthName(month)} ${year} attendance PDF (${targetStudents.length} students).`
+      );
+
+    } catch (err) {
+
+      setError(
+        (err as { message?: string }).message ||
+        'Unable to download attendance PDF.'
+      );
+
+    } finally {
+
+      setDownloading(false);
+
+    }
+
+  }
+
+
 
   return (
 
@@ -535,6 +636,57 @@ export function WardenCalendar({
         )}
 
       </div>
+
+
+      {/* Download latest attendance PDF */}
+
+      <button
+        type="button"
+        disabled={downloading || !!togglingId}
+        onClick={() => handleDownloadPDF()}
+        className="w-full flex items-center justify-center gap-2 rounded-xl border border-teal-200 bg-white px-4 py-3 text-sm font-semibold text-teal-700 shadow-sm transition-all hover:bg-teal-50 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none"
+      >
+
+        {downloading ? (
+
+          <Loader2
+            size={18}
+            className="animate-spin"
+          />
+
+        ) : (
+
+          <Download size={18} />
+
+        )}
+
+        <span>
+
+          {downloading
+            ? 'Fetching latest attendance...'
+            : `Download Attendance PDF (${getMonthName(month)} ${year})`
+          }
+
+        </span>
+
+      </button>
+
+
+      {/* Success message */}
+
+      {downloadSuccess && (
+
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+
+          <p className="text-sm text-emerald-700">
+
+            {downloadSuccess}
+
+          </p>
+
+        </div>
+
+      )}
 
 
       {/* Error message */}
@@ -834,6 +986,37 @@ export function WardenCalendar({
                 </p>
 
               )}
+
+
+              <button
+                type="button"
+                disabled={downloading || !!togglingId}
+                onClick={() =>
+                  handleDownloadPDF(selectedStudent.id)
+                }
+                className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-white px-3 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-100/50 transition-colors disabled:opacity-50"
+              >
+
+                {downloading ? (
+
+                  <Loader2
+                    size={13}
+                    className="animate-spin"
+                  />
+
+                ) : (
+
+                  <Download size={13} />
+
+                )}
+
+                <span>
+
+                  Download {selectedStudent.full_name} PDF
+
+                </span>
+
+              </button>
 
             </div>
 

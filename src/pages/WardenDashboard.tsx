@@ -76,7 +76,7 @@ export function WardenDashboard() {
   }, [warden, hostel]);
 
   useEffect(() => {
-    if (activeTab === 'fees' && warden && hostel) {
+    if ((activeTab === 'fees' || activeTab === 'calendar') && warden && hostel) {
       loadData();
     }
   }, [activeTab]);
@@ -419,19 +419,24 @@ export function WardenDashboard() {
       };
   }
 
+  async function refreshReportData() {
+    const snapshot = await loadReportData();
+    setStudents(snapshot.students);
+    setAbsences(snapshot.absences);
+    setBills(snapshot.bills);
+    setMessLeaves(snapshot.messLeaves);
+    setExpenseItems(snapshot.expenseItems);
+    setMenuItems(snapshot.menuItems);
+    setAlumniAttendance(snapshot.alumniAttendance);
+    setLoadError(null);
+    setDataReady(true);
+    return snapshot;
+  }
+
   async function loadData() {
     if (!warden || !hostel) return;
     try {
-      const snapshot = await loadReportData();
-      setStudents(snapshot.students);
-      setAbsences(snapshot.absences);
-      setBills(snapshot.bills);
-      setMessLeaves(snapshot.messLeaves);
-      setExpenseItems(snapshot.expenseItems);
-      setMenuItems(snapshot.menuItems);
-      setAlumniAttendance(snapshot.alumniAttendance);
-      setLoadError(null);
-      setDataReady(true);
+      await refreshReportData();
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to load hostel data.');
     }
@@ -589,6 +594,8 @@ export function WardenDashboard() {
 
           <WardenCalendar
 
+            hostel={hostel!}
+
             students={students}
 
             absences={absences}
@@ -598,6 +605,8 @@ export function WardenDashboard() {
             alumniAttendance={alumniAttendance}
 
             onDataChange={loadData}
+
+            loadReportData={refreshReportData}
 
           />
 
