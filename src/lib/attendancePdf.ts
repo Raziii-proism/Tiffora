@@ -216,22 +216,22 @@ function drawContinuationHeader(
   doc.setFillColor(...TEAL_PRIMARY);
   doc.rect(0, 0, pageWidth, 3.5, 'F');
 
+  const rightText = `P = Present  |  A = Absent  |  L = Mess Leave  |  Updated: ${timestampLabel}`;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(...SLATE_500);
+  const rightW = doc.getTextWidth(rightText);
+  doc.text(rightText, pageWidth - marginX, 11.5, { align: 'right' });
+
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
   doc.setTextColor(...TEAL_PRIMARY);
-  const rightText = `P = Present  |  A = Absent  |  L = Mess Leave  |  Updated: ${timestampLabel}`;
-  const rightW = doc.getTextWidth(rightText);
   const leftText = fitText(
     doc,
     `${hostelName} - ${subtitle}`,
     pageWidth - marginX * 2 - rightW - 6
   );
   doc.text(leftText, marginX, 11.5);
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.setTextColor(...SLATE_500);
-  doc.text(rightText, pageWidth - marginX, 11.5, { align: 'right' });
 
   doc.setDrawColor(...SLATE_200);
   doc.setLineWidth(0.3);
@@ -324,6 +324,10 @@ function drawStudentCalendarCard(
   doc.setDrawColor(...SLATE_200);
   doc.setLineWidth(0.25);
   doc.line(x + 0.2, y + headerH, x + width - 0.2, y + headerH);
+
+  doc.setDrawColor(...SLATE_300);
+  doc.setLineWidth(0.3);
+  doc.roundedRect(x, y, width, height, 2.2, 2.2, 'S');
 
   // Badge on top-right
   const badgeText = isAlumni
@@ -719,7 +723,7 @@ export async function downloadAttendanceCalendarPdf({
     drawContinuationHeader(
       doc,
       hostelName || 'Hostel',
-      `${monthLabel} Attendance Summary`,
+      `${monthLabel} Summary`,
       timestampLabel,
       pageWidth,
       marginX
@@ -826,7 +830,7 @@ export async function downloadAttendanceCalendarPdf({
           drawContinuationHeader(
             doc,
             hostelName || 'Hostel',
-            `${monthLabel} Attendance Summary`,
+            `${monthLabel} Summary`,
             timestampLabel,
             pageWidth,
             marginX

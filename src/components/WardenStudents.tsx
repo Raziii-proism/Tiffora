@@ -16,6 +16,7 @@ import {
   RefreshCw,
   GraduationCap,
   Pencil,
+  Clock,
 } from 'lucide-react';
 
 import type {
@@ -24,6 +25,7 @@ import type {
   Absence,
   MessLeave,
   AlumniAttendance,
+  Bill,
 } from '@/lib/supabase';
 
 import {
@@ -45,6 +47,8 @@ import {
   monthDates,
 } from '@/lib/alumniAttendance';
 
+import { monthFirstDate } from '@/lib/billing';
+
 import {
   dateRange,
   getDaysInMonth,
@@ -56,6 +60,7 @@ import {
 
 type WardenStudentsProps = {
   students: Student[];
+  bills: Bill[];
   absences: Absence[];
   messLeaves: MessLeave[];
   alumniAttendance: AlumniAttendance[];
@@ -77,6 +82,7 @@ function generatePassword(): string {
 
 export function WardenStudents({
   students,
+  bills,
   absences,
   messLeaves,
   alumniAttendance,
@@ -213,6 +219,15 @@ export function WardenStudents({
     `${viewYear}-${String(
       viewMonth + 1
     ).padStart(2, '0')}-`;
+
+  const viewMonthFirstStr = monthFirstDate(viewYear, viewMonth);
+
+  const billsByStudentId = new Map<string, Bill>();
+  for (const bill of bills) {
+    if (bill.student_id && bill.month.slice(0, 10) === viewMonthFirstStr) {
+      billsByStudentId.set(bill.student_id, bill);
+    }
+  }
 
 
   const monthMessLeaveDays =
@@ -477,7 +492,8 @@ export function WardenStudents({
               absences.filter(
                 (a) =>
                   a.student_id === student.id &&
-                  a.absent_date.startsWith(monthPrefix)
+                  a.absent_date.startsWith(monthPrefix) &&
+                  !messLeaveDates.has(a.absent_date)
               );
 
 
@@ -498,9 +514,12 @@ export function WardenStudents({
 
               ? alumniPresentDays
 
-              : daysInViewMonth
-                - studentAbsences.length
-                - monthMessLeaveDays;
+              : Math.max(
+                  0,
+                  daysInViewMonth
+                    - studentAbsences.length
+                    - monthMessLeaveDays
+                );
 
 
             const absentDays = student.is_alumni
@@ -509,6 +528,8 @@ export function WardenStudents({
 
               : studentAbsences.length
                 + monthMessLeaveDays;
+
+            const studentBill = billsByStudentId.get(student.id);
 
 
             return (
@@ -600,6 +621,31 @@ export function WardenStudents({
 
                       </span>
 
+                    </div>
+
+                    <div className="mt-1.5 flex items-center gap-2 text-xs">
+                      {studentBill ? (
+                        <>
+                          <span className="font-bold text-slate-900">
+                            {formatCurrency(studentBill.amount)}
+                          </span>
+                          <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                            studentBill.status === 'paid'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-amber-50 text-amber-700'
+                          }`}>
+                            {studentBill.status === 'paid'
+                              ? <CheckCircle2 size={10} />
+                              : <Clock size={10} />
+                            }
+                            {studentBill.status === 'paid' ? 'Paid' : 'Unpaid'}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">
+                          Bill not generated
+                        </span>
+                      )}
                     </div>
 
                   </div>
@@ -761,6 +807,11 @@ export function WardenStudents({
         <StudentDetailModal
 
           student={selectedStudent}
+
+          bills={bills.filter(
+            (b) =>
+              b.student_id === selectedStudent.id
+          )}
 
           absences={absences.filter(
             (a) =>
@@ -1638,6 +1689,7 @@ function AddAlumniModal({
 
 function StudentDetailModal({
   student,
+  bills,
   absences,
   alumniAttendance,
   messLeaveDates,
@@ -1647,6 +1699,7 @@ function StudentDetailModal({
   onRemove,
 }: {
   student: Student;
+  bills: Bill[];
   absences: Absence[];
   alumniAttendance: AlumniAttendance[];
   messLeaveDates: Set<string>;
@@ -1673,7 +1726,9 @@ function StudentDetailModal({
 
   const monthAbsences =
     absences.filter(
-      (a) => a.absent_date.startsWith(prefix)
+      (a) =>
+        a.absent_date.startsWith(prefix) &&
+        !messLeaveDates.has(a.absent_date)
     );
 
 
@@ -1716,9 +1771,12 @@ function StudentDetailModal({
 
     ? alumniPresentDates.size
 
-    : daysInMonth
-      - monthAbsences.length
-      - monthMessLeaveDays;
+    : Math.max(
+        0,
+        daysInMonth
+          - monthAbsences.length
+          - monthMessLeaveDays
+      );
 
 
   const absentDays = student.is_alumni
@@ -1728,11 +1786,8 @@ function StudentDetailModal({
     : monthAbsences.length
       + monthMessLeaveDays;
 
-
-  const estimatedBill = Math.ceil(
-
-    presentDays * (hostel.daily_cost || 0)
-
+  const monthBill = bills.find(
+    (b) => b.month.slice(0, 10) === monthFirstDate(calYear, calMonth)
   );
 
 
@@ -2134,37 +2189,76 @@ function StudentDetailModal({
             </div>
 
 
-            {!student.is_alumni && (
+            {monthBill ? (
+
+              <div className="border-t border-slate-200 pt-2 space-y-1.5">
+
+                <div className="flex items-center justify-between text-sm">
+
+                  <span className="font-medium text-slate-700">
+                    Generated bill
+                  </span>
+
+                  <div className="flex items-center gap-2">
+
+                    <span className="font-bold text-teal-600">
+                      {formatCurrency(monthBill.amount)}
+                    </span>
+
+                    <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                      monthBill.status === 'paid'
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : 'bg-amber-100 text-amber-700'
+                    }`}>
+                      {monthBill.status === 'paid' ? 'Paid' : 'Unpaid'}
+                    </span>
+
+                  </div>
+
+                </div>
+
+                {monthBill.mess_amount != null && (
+                  <div className="space-y-1 text-xs text-slate-500">
+                    <div className="flex justify-between">
+                      <span>Mess ({monthBill.present_days} days)</span>
+                      <span>{formatCurrency(monthBill.mess_amount)}</span>
+                    </div>
+                    {!student.is_alumni && monthBill.common_amount != null && (
+                      <div className="flex justify-between">
+                        <span>Common</span>
+                        <span>{formatCurrency(monthBill.common_amount)}</span>
+                      </div>
+                    )}
+                    {!student.is_alumni && monthBill.allowance_amount != null && (
+                      <div className="flex justify-between text-amber-600">
+                        <span>Allowance</span>
+                        <span>{formatCurrency(monthBill.allowance_amount)}</span>
+                      </div>
+                    )}
+                    {!student.is_alumni && monthBill.room_rent_amount != null && (
+                      <div className="flex justify-between">
+                        <span>Room Rent (separate)</span>
+                        <span>{formatCurrency(monthBill.room_rent_amount)}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+              </div>
+
+            ) : (
 
               <div className="border-t border-slate-200 pt-2 flex justify-between text-sm">
 
                 <span className="font-medium text-slate-700">
-
-                  Estimated bill
-
+                  Mess bill
                 </span>
 
-                <span className="font-bold text-teal-600">
-
-                  {formatCurrency(estimatedBill)}
-
+                <span className="text-xs font-medium text-slate-400">
+                  Not generated yet
                 </span>
 
               </div>
-
-            )}
-
-
-            {student.is_alumni && (
-
-              <p className="border-t border-slate-200 pt-2 text-xs text-teal-700">
-
-                Mess fees will be calculated using
-                the existing monthly mess rate
-                multiplied by their present days.
-                No other expenses apply.
-
-              </p>
 
             )}
 

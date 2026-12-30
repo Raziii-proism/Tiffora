@@ -1,5 +1,8 @@
 export function formatDate(date: Date): string {
-  return date.toISOString().split('T')[0];
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 export function todayString(): string {
@@ -28,6 +31,10 @@ export function formatCurrency(amount: number): string {
 }
 
 export function formatMonthLabel(dateStr: string): string {
+  const [y, m] = dateStr.slice(0, 10).split('-').map(Number);
+  if (Number.isInteger(y) && Number.isInteger(m) && m >= 1 && m <= 12) {
+    return `${getMonthName(m - 1)} ${y}`;
+  }
   const d = new Date(dateStr);
   return `${getMonthName(d.getMonth())} ${d.getFullYear()}`;
 }

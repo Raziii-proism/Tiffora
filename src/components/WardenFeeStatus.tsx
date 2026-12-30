@@ -20,337 +20,23 @@ import type {
   AlumniAttendance,
   MessLeave,
   ExpenseItem,
-  ExpenseItemType,
 } from '@/lib/supabase';
 
 import { supabase } from '@/lib/supabase';
 
 import {
   formatCurrency,
-  getDaysInMonth,
   getMonthName,
   formatMonthLabel,
-  dateRange,
 } from '@/lib/utils';
 
+import {
+  billingPeriod,
+  calculateBilling,
+  type BillingSnapshot,
+} from '@/lib/billing';
+
 import { EmptyState, ErrorBanner } from '@/components/Feedback';
-
-type BillingSnapshot = {
-  students: Student[];
-  bills: Bill[];
-  absences: Absence[];
-  alumniAttendance: AlumniAttendance[];
-  messLeaves: MessLeave[];
-  expenseItems: ExpenseItem[];
-};
-
-// Format local calendar dates without converting midnight to UTC.
-function localBillingDate(date: Date): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-}
-
-function billingPeriod(year: number, month: number) {
-  const monthFirstStr = `${year}-${String(month + 1).padStart(2, '0')}-01`;
-  const monthEndStr = localBillingDate(new Date(year, month + 1, 0));
-  const billingStart = monthFirstStr;
-  const daysInMonth = getDaysInMonth(year, month);
-  return { monthFirstStr, monthEndStr, billingStart, daysInMonth };
-}
-
-// The screen and the PDF preview both use this same calculation.
-function calculateBilling(
-  { students, bills, absences, alumniAttendance, messLeaves, expenseItems }: BillingSnapshot,
-  year: number,
-  month: number,
-) {
-  const { monthFirstStr, monthEndStr, billingStart, daysInMonth } = billingPeriod(year, month);
-  const now = new Date();
-  const isCurrentMonth = year === now.getFullYear() && month === now.getMonth();
-
-  // =====================================================
-  // STUDENT CLASSIFICATION
-  // =====================================================
-
-  const permanentStudents = students.filter(
-    (s) => !s.is_alumni
-  );
-
-  const alumniStudents = students.filter(
-    (s) => s.is_alumni
-  );
-
-  const permanentCount = permanentStudents.length;
-  const alumniCount = alumniStudents.length;
-
-  const permanentIds = new Set(
-    permanentStudents.map((s) => s.id)
-  );
-
-  const alumniIds = new Set(
-    alumniStudents.map((s) => s.id)
-  );
-
-  // =====================================================
-  // PERMANENT STUDENT ATTENDANCE
-  // USE THE ACTUAL CALENDAR MONTH
-  // =====================================================
-
-  const monthAbsences = absences.filter(
-    (a) =>
-      permanentIds.has(a.student_id) &&
-      a.absent_date.slice(0, 10) >= billingStart &&
-      a.absent_date.slice(0, 10) <= monthEndStr
-  );
-
-  const messLeaveDates = new Set<string>();
-
-  for (const ml of messLeaves) {
-    for (const date of dateRange(
-      ml.start_date,
-      ml.end_date
-    )) {
-      if (
-        date >= billingStart &&
-        date <= monthEndStr
-      ) {
-        messLeaveDates.add(date);
-      }
-    }
-  }
-
-  const messLeaveDayCount = messLeaveDates.size;
-
-  const permanentPresentDays =
-    permanentCount * daysInMonth
-    - monthAbsences.length
-    - messLeaveDayCount * permanentCount;
-
-  // =====================================================
-  // ALUMNI ATTENDANCE
-  // =====================================================
-
-  const validAlumniAttendance = alumniAttendance.filter(
-    (a) =>
-      alumniIds.has(a.student_id) &&
-      a.present_date.slice(0, 10) >= monthFirstStr &&
-      a.present_date.slice(0, 10) <= monthEndStr &&
-      !messLeaveDates.has(a.present_date.slice(0, 10))
-  );
-
-  const alumniPresentDays = new Set(
-    validAlumniAttendance.map(
-      (a) => `${a.student_id}/${a.present_date.slice(0, 10)}`
-    )
-  ).size;
-
-  // Include alumni days in existing denominator.
-
-  const totalPresentDays =
-    permanentPresentDays + alumniPresentDays;
-
-  const daysByStudent = new Map<string, number>();
-
-  for (const student of students) {
-
-    if (student.is_alumni) {
-
-      const presentDates = new Set(
-        validAlumniAttendance
-          .filter(
-            (a) => a.student_id === student.id
-          )
-          .map(
-            (a) => a.present_date.slice(0, 10)
-          )
-      );
-
-      daysByStudent.set(
-        student.id,
-        presentDates.size
-      );
-
-    } else {
-
-      const studentAbsences = monthAbsences.filter(
-        (a) => a.student_id === student.id
-      ).length;
-
-      daysByStudent.set(
-        student.id,
-        daysInMonth
-          - studentAbsences
-          - messLeaveDayCount
-      );
-    }
-  }
-
-  // =====================================================
-  // EXPENSES
-  // =====================================================
-
-  const monthExpenseItems = expenseItems.filter(
-    (item) => item.month.slice(0, 10) === monthFirstStr
-  );
-
-  const expenseByType = monthExpenseItems.reduce(
-    (acc, item) => {
-      acc[item.type] =
-        (acc[item.type] || 0) + Number(item.amount);
-
-      return acc;
-    },
-    {} as Record<ExpenseItemType, number>
-  );
-
-  const messBillTotal = expenseByType.mess_bill || 0;
-  const commonBillTotal = expenseByType.common_bill || 0;
-  const allowanceTotal = expenseByType.allowance || 0;
-  const roomRentTotal = expenseByType.room_rent || 0;
-
-  const totalExpense =
-    messBillTotal +
-    commonBillTotal +
-    allowanceTotal +
-    roomRentTotal;
-
-  // =====================================================
-  // EXISTING FEE FORMULA
-  // =====================================================
-
-  const messPerDayCost =
-    totalPresentDays > 0
-      ? Math.ceil(messBillTotal / totalPresentDays)
-      : 0;
-
-  const commonBillPerStudent =
-    permanentCount > 0
-      ? Math.ceil(commonBillTotal / permanentCount)
-      : 0;
-
-  const allowancePerStudent = Math.ceil(allowanceTotal);
-
-  const roomRentPerStudent = Math.ceil(roomRentTotal);
-
-  const currentMonthBills = bills.filter(
-    (b) => b.month.slice(0, 10) === monthFirstStr
-  );
-
-  // =====================================================
-  // INDIVIDUAL STUDENT FEES
-  // =====================================================
-
-  const studentFeeStatus = students.map((student) => {
-
-    const bill = currentMonthBills.find(
-      (b) => b.student_id === student.id
-    );
-
-    const liveDays = daysByStudent.get(student.id) ?? 0;
-
-    const expectedMess = Math.ceil(
-      messPerDayCost * liveDays
-    );
-
-    const expectedCommon =
-      student.is_alumni ? 0 : commonBillPerStudent;
-
-    const expectedAllowance =
-      student.is_alumni ? 0 : allowancePerStudent;
-
-    const expectedRoom =
-      student.is_alumni ? 0 : roomRentPerStudent;
-
-    const presentDays =
-      bill?.present_days ?? liveDays;
-
-    const messPortion =
-      bill?.mess_amount ?? expectedMess;
-
-    const commonPortion =
-      bill?.common_amount ?? expectedCommon;
-
-    const allowancePortion =
-      bill?.allowance_amount ?? expectedAllowance;
-
-    const roomPortion =
-      bill?.room_rent_amount ?? expectedRoom;
-
-    // Room rent remains separate.
-
-    const calculatedAmount = Math.max(
-      0,
-      Math.ceil(messPortion) +
-      Math.ceil(commonPortion) +
-      Math.ceil(allowancePortion)
-    );
-
-    const amount =
-      bill ? Math.ceil(bill.amount) : calculatedAmount;
-
-    const needsReview = !!bill && (
-      amount !== calculatedAmount ||
-
-      bill.mess_amount == null ||
-      bill.common_amount == null ||
-      bill.allowance_amount == null ||
-      bill.room_rent_amount == null ||
-
-      (
-        student.is_alumni &&
-        (
-          commonPortion !== 0 ||
-          allowancePortion !== 0 ||
-          roomPortion !== 0
-        )
-      ) ||
-
-      (
-        isCurrentMonth &&
-        bill.status === 'unpaid' &&
-        (
-          presentDays !== liveDays ||
-          messPortion !== expectedMess ||
-          commonPortion !== expectedCommon ||
-          allowancePortion !== expectedAllowance ||
-          roomPortion !== expectedRoom
-        )
-      )
-    );
-
-    return {
-      student,
-      bill,
-      presentDays,
-      messPortion,
-      commonPortion,
-      allowancePortion,
-      roomPortion,
-      amount,
-      needsReview,
-      status: bill?.status || 'unpaid',
-    };
-  });
-
-  return {
-    permanentCount,
-    alumniCount,
-    permanentPresentDays,
-    alumniPresentDays,
-    totalPresentDays,
-    messBillTotal,
-    commonBillTotal,
-    allowanceTotal,
-    roomRentTotal,
-    totalExpense,
-    messPerDayCost,
-    commonBillPerStudent,
-    allowancePerStudent,
-    roomRentPerStudent,
-    currentMonthBills,
-    studentFeeStatus,
-    recordedAbsences: monthAbsences.length,
-  };
-}
 
 type WardenFeeStatusProps = {
   students: Student[];
@@ -425,6 +111,7 @@ export function WardenFeeStatus({
     allowancePerStudent,
     roomRentPerStudent,
     currentMonthBills,
+    deletedMonthBills,
     studentFeeStatus,
     recordedAbsences,
   } = calculateBilling({ students, bills, absences, alumniAttendance, messLeaves, expenseItems }, year, month);
@@ -446,13 +133,14 @@ export function WardenFeeStatus({
   const billsByMonth: Record<string, Bill[]> = {};
 
   for (const bill of bills) {
-    if (bill.month === monthFirstStr) continue;
+    const monthKey = bill.month.slice(0, 10);
+    if (monthKey === monthFirstStr) continue;
 
-    if (!billsByMonth[bill.month]) {
-      billsByMonth[bill.month] = [];
+    if (!billsByMonth[monthKey]) {
+      billsByMonth[monthKey] = [];
     }
 
-    billsByMonth[bill.month].push(bill);
+    billsByMonth[monthKey].push(bill);
   }
 
   // =====================================================
@@ -666,8 +354,13 @@ export function WardenFeeStatus({
       const rows = (selectedBills.length > 0
         ? selectedBills.map((bill) => {
             const student = snapshot.students.find((s) => s.id === bill.student_id);
+            const displayName = student?.full_name || bill.student_name?.trim() || 'Removed Student';
+            const isAlumni = student ? student.is_alumni : Boolean(bill.student_is_alumni);
             return {
-              name: (student?.full_name || 'Unknown Student') + (student?.is_alumni ? ' (Alumni)' : ''),
+              name:
+                displayName +
+                (isAlumni ? ' (Alumni)' : '') +
+                (!student ? ' (Removed)' : ''),
               days: Number(bill.present_days),
               mess: Number(bill.mess_amount ?? 0),
               common: Number(bill.common_amount ?? 0),
@@ -678,7 +371,10 @@ export function WardenFeeStatus({
             };
           })
         : report.studentFeeStatus.map((s) => ({
-            name: s.student.full_name + (s.student.is_alumni ? ' (Alumni)' : ''),
+            name:
+              s.displayName +
+              (s.isAlumni ? ' (Alumni)' : '') +
+              (s.isDeleted ? ' (Removed)' : ''),
             days: Number(s.presentDays),
             mess: Number(s.messPortion),
             common: Number(s.commonPortion),
@@ -1139,7 +835,7 @@ export function WardenFeeStatus({
             busy ||
             totalExpense <= 0 ||
             totalPresentDays <= 0 ||
-            students.length === 0
+            (students.length === 0 && deletedMonthBills.length === 0)
           }
           onClick={handleGenerateBills}
           className="btn-primary flex-1 disabled:opacity-50"
@@ -1181,7 +877,7 @@ export function WardenFeeStatus({
 
       {/* Individual Students */}
 
-      {students.length === 0 ? (
+      {studentFeeStatus.length === 0 ? (
 
         <EmptyState
           icon={Users}
@@ -1199,17 +895,24 @@ export function WardenFeeStatus({
 
           {studentFeeStatus.map((s) => (
 
-            <div key={s.student.id} className="card">
+            <div key={s.key} className="card">
 
               <div className="flex items-center justify-between gap-3">
 
                 <div className="min-w-0">
 
-                  <p className="text-sm font-bold text-slate-900 truncate">
-                    {s.student.full_name}
-                  </p>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <p className="text-sm font-bold text-slate-900 truncate">
+                      {s.displayName}
+                    </p>
+                    {s.isDeleted && (
+                      <span className="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">
+                        Removed
+                      </span>
+                    )}
+                  </div>
 
-                  {s.student.is_alumni && (
+                  {s.isAlumni && (
                     <p className="text-[11px] font-semibold text-violet-600">
                       Alumni · Mess Fees Only
                     </p>
@@ -1225,19 +928,19 @@ export function WardenFeeStatus({
                       Mess: {formatCurrency(s.messPortion)}
                     </p>
 
-                    {(!s.student.is_alumni || s.commonPortion !== 0) && (
+                    {(!s.isAlumni || s.commonPortion !== 0) && (
                       <p className="text-[11px] text-slate-500">
                         Common: {formatCurrency(s.commonPortion)}
                       </p>
                     )}
 
-                    {(!s.student.is_alumni || s.allowancePortion !== 0) && (
+                    {(!s.isAlumni || s.allowancePortion !== 0) && (
                       <p className="text-[11px] text-amber-600">
                         Allowance: {formatCurrency(s.allowancePortion)}
                       </p>
                     )}
 
-                    {(!s.student.is_alumni || s.roomPortion !== 0) && (
+                    {(!s.isAlumni || s.roomPortion !== 0) && (
                       <p className="text-[11px] text-slate-500">
                         Room Rent (Separate): {formatCurrency(s.roomPortion)}
                       </p>
@@ -1347,6 +1050,13 @@ export function WardenFeeStatus({
               const student = students.find(
                 (s) => s.id === bill.student_id
               );
+              const displayName =
+                student?.full_name ||
+                bill.student_name?.trim() ||
+                'Removed Student';
+              const isAlumni = student
+                ? student.is_alumni
+                : Boolean(bill.student_is_alumni);
 
               return (
 
@@ -1356,11 +1066,18 @@ export function WardenFeeStatus({
 
                     <div>
 
-                      <p className="text-sm font-bold text-slate-900">
-                        {student?.full_name || 'Unknown Student'}
-                      </p>
+                      <div className="flex items-center gap-2">
+                        <p className="text-sm font-bold text-slate-900">
+                          {displayName}
+                        </p>
+                        {!student && (
+                          <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">
+                            Removed
+                          </span>
+                        )}
+                      </div>
 
-                      {student?.is_alumni && (
+                      {isAlumni && (
                         <p className="text-[11px] text-violet-600">
                           Alumni
                         </p>

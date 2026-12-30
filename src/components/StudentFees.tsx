@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 
 import {
   Receipt,
@@ -11,6 +11,7 @@ import {
   BedDouble,
   ChevronDown,
   ChevronUp,
+  RefreshCw,
 } from 'lucide-react';
 
 import type {
@@ -20,14 +21,14 @@ import type {
   Bill,
 } from '@/lib/supabase';
 
-import { supabase } from '@/lib/supabase';
-
 import {
   formatCurrency,
   getDaysInMonth,
   getMonthName,
   formatMonthLabel,
 } from '@/lib/utils';
+
+import { monthFirstDate } from '@/lib/billing';
 
 import {
   LoadingSpinner,
@@ -39,6 +40,10 @@ type StudentFeesProps = {
   student: Student;
   hostel: Hostel;
   absences: Absence[];
+  bills: Bill[];
+  loading: boolean;
+  error: string | null;
+  onRefresh: () => Promise<void> | void;
 };
 
 function BillBreakdownCard({
@@ -134,7 +139,7 @@ function BillBreakdownCard({
 
           {(
             unexpectedAlumniCharges ||
-            (!matchesMessTotal && bill.status === 'unpaid')
+            (hasBreakdown && !matchesMessTotal && bill.status === 'unpaid')
           ) && (
             <p className={`mt-1 text-xs ${labelClass}`}>
               Bill requires review by Usthad.
@@ -300,39 +305,21 @@ function BillBreakdownCard({
 export function StudentFees({
   student,
   absences,
+  bills,
+  loading,
+  error,
+  onRefresh,
 }: StudentFeesProps) {
 
-  const [bills, setBills] = useState<Bill[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
-  useEffect(() => {
-    loadBills();
-  }, [student.id]);
-
-  async function loadBills() {
-    setLoading(true);
-    setError(null);
-
+  async function handleRefresh() {
+    if (refreshing) return;
+    setRefreshing(true);
     try {
-      const { data, error: err } = await supabase
-        .from('bills')
-        .select('*')
-        .eq('student_id', student.id)
-        .order('month', { ascending: false });
-
-      if (err) throw err;
-
-      setBills(data || []);
-
-    } catch (err) {
-      setError(
-        (err as { message?: string }).message ||
-        'Unable to load bills.'
-      );
-
+      await onRefresh();
     } finally {
-      setLoading(false);
+      setRefreshing(false);
     }
   }
 
@@ -352,14 +339,14 @@ export function StudentFees({
   const presentDays =
     daysInMonth - monthAbsences.length;
 
-  const monthFirstStr = `${monthPrefix}01`;
+  const monthFirstStr = monthFirstDate(year, month);
 
   const currentBill = bills.find(
-    (b) => b.month === monthFirstStr
+    (b) => b.month.slice(0, 10) === monthFirstStr
   );
 
   const pastBills = bills.filter(
-    (b) => b.month !== monthFirstStr
+    (b) => b.month.slice(0, 10) !== monthFirstStr
   );
 
   if (loading) {
@@ -371,16 +358,28 @@ export function StudentFees({
   return (
     <div className="space-y-4 animate-fade-in">
 
-      <h2 className="text-lg font-bold text-slate-900">
-        Mess Bills
-      </h2>
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-bold text-slate-900">
+          Mess Bills
+        </h2>
+
+        <button
+          type="button"
+          onClick={handleRefresh}
+          disabled={refreshing}
+          aria-label="Refresh bills"
+          className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-700 disabled:opacity-50"
+        >
+          <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
+        </button>
+      </div>
 
       {error && (
         <>
           <ErrorBanner message={error} />
 
           <button
-            onClick={loadBills}
+            onClick={handleRefresh}
             className="btn-secondary w-full"
           >
             Retry

@@ -23,6 +23,7 @@ import type {
   ExpenseItem,
   ExpenseItemType,
   AlumniAttendance,
+  Bill,
 } from '@/lib/supabase';
 
 import { supabase } from '@/lib/supabase';
@@ -32,11 +33,14 @@ import {
   getDaysInMonth,
   getMonthName,
   formatDate,
+  dateRange,
 } from '@/lib/utils';
 
 import {
   monthDates,
 } from '@/lib/alumniAttendance';
+
+import { calculateBilling } from '@/lib/billing';
 
 import { ErrorBanner } from '@/components/Feedback';
 import { CopyPreviousExpensesModal } from '@/components/CopyPreviousExpensesModal';
@@ -49,6 +53,7 @@ type WardenHomeProps = {
   absences: Absence[];
   messLeaves: MessLeave[];
   expenseItems: ExpenseItem[];
+  bills: Bill[];
   alumniAttendance: AlumniAttendance[];
   onSettings: () => void;
   onStudents: () => void;
@@ -106,6 +111,7 @@ export function WardenHome({
   absences,
   messLeaves,
   expenseItems,
+  bills,
   alumniAttendance,
   onStudents,
   onDataChange,
@@ -227,25 +233,9 @@ export function WardenHome({
   const messLeaveDates = new Set<string>();
 
   for (const ml of messLeaves) {
-
-    const start = new Date(
-      ml.start_date + 'T00:00:00'
-    );
-
-    const end = new Date(
-      ml.end_date + 'T00:00:00'
-    );
-
-    for (
-      let d = new Date(start);
-      d <= end;
-      d.setDate(d.getDate() + 1)
-    ) {
-      messLeaveDates.add(
-        formatDate(new Date(d))
-      );
+    for (const d of dateRange(ml.start_date, ml.end_date)) {
+      messLeaveDates.add(d);
     }
-
   }
 
 
@@ -318,7 +308,8 @@ export function WardenHome({
 
     (a) =>
       permanentIds.has(a.student_id) &&
-      currentCalendarDates.has(a.absent_date)
+      currentCalendarDates.has(a.absent_date) &&
+      !messLeaveDates.has(a.absent_date)
 
   );
 
@@ -448,150 +439,28 @@ export function WardenHome({
   // CALENDAR MONTH BILLING PREVIEW
   // =====================================================
 
-  const selectedCalendarDates = new Set(
-
-    monthDates(
-      selYear,
-      selMonthIndex
-    )
-
+  const selBilling = calculateBilling(
+    { students, bills, absences, alumniAttendance, messLeaves, expenseItems },
+    selYear,
+    selMonthIndex
   );
 
+  const selPermanentPresentDays = selBilling.permanentPresentDays;
+  const selAlumniPresentDays = selBilling.alumniPresentDays;
+  const selTotalPresentDays = selBilling.totalPresentDays;
+  const selAlumniCount = selBilling.alumniCount;
+  const selDeletedBilledCount = selBilling.deletedMonthBills.length;
 
-  const selMonthAbsences = absences.filter(
+  const commonBillTotal = selBilling.commonBillTotal;
+  const messBillTotal = selBilling.messBillTotal;
+  const allowanceTotal = selBilling.allowanceTotal;
+  const roomRentTotal = selBilling.roomRentTotal;
+  const totalExpenseNum = selBilling.totalExpense;
 
-    (a) =>
-      permanentIds.has(a.student_id) &&
-      selectedCalendarDates.has(a.absent_date)
-
-  );
-
-
-  const selMonthMessLeaveDays =
-    Array.from(messLeaveDates)
-
-      .filter(
-        (d) => selectedCalendarDates.has(d)
-      ).length;
-
-
-  // Use the same calendar month as the attendance page.
-
-  const selPermanentPresentDays =
-
-    permanentCount * selectedCalendarDates.size
-
-    - selMonthAbsences.length
-
-    - selMonthMessLeaveDays * permanentCount;
-
-
-  // Include only marked alumni attendance dates.
-
-  const selAlumniPresentDays = new Set(
-
-    alumniAttendance
-
-      .filter(
-        (a) =>
-          alumniIds.has(a.student_id) &&
-          selectedCalendarDates.has(a.present_date) &&
-          !messLeaveDates.has(a.present_date)
-      )
-
-      .map(
-        (a) => `${a.student_id}/${a.present_date}`
-      )
-
-  ).size;
-
-
-  // Combined present days.
-
-  const selTotalPresentDays =
-
-    selPermanentPresentDays +
-
-    selAlumniPresentDays;
-
-
-  // =====================================================
-  // EXISTING EXPENSE CALCULATION
-  // =====================================================
-
-  const expenseByType =
-    currentMonthExpenses.reduce(
-
-      (acc, item) => {
-
-        acc[item.type] =
-          (acc[item.type] || 0) + item.amount;
-
-        return acc;
-
-      },
-
-      {} as Record<ExpenseItemType, number>
-
-    );
-
-
-  const commonBillTotal =
-    expenseByType.common_bill || 0;
-
-  const messBillTotal =
-    expenseByType.mess_bill || 0;
-
-  const allowanceTotal =
-    expenseByType.allowance || 0;
-
-  const roomRentTotal =
-    expenseByType.room_rent || 0;
-
-
-  const totalExpenseNum =
-
-    commonBillTotal +
-
-    messBillTotal +
-
-    allowanceTotal +
-
-    roomRentTotal;
-
-
-  // EXISTING MESS RATE FORMULA.
-  // Only the total present days now includes alumni.
-
-  const messPerDayCost =
-    selTotalPresentDays > 0
-
-      ? Math.ceil(
-          messBillTotal / selTotalPresentDays
-        )
-
-      : 0;
-
-
-  // Common bill applies to permanent students only.
-
-  const commonBillPerStudent =
-    permanentCount > 0
-
-      ? Math.ceil(
-          commonBillTotal / permanentCount
-        )
-
-      : 0;
-
-
-  // Preserve latest uploaded billing conventions.
-
-  const allowancePerStudent =
-    Math.ceil(allowanceTotal);
-
-  const roomRentPerStudent =
-    Math.ceil(roomRentTotal);
+  const messPerDayCost = selBilling.messPerDayCost;
+  const commonBillPerStudent = selBilling.commonBillPerStudent;
+  const allowancePerStudent = selBilling.allowancePerStudent;
+  const roomRentPerStudent = selBilling.roomRentPerStudent;
 
 
   // =====================================================
@@ -1269,12 +1138,12 @@ export function WardenHome({
 
         {/* Expense calculation preview */}
 
-        {totalExpenseNum > 0 && studentCount > 0 && (
+        {totalExpenseNum > 0 && (studentCount > 0 || selDeletedBilledCount > 0) && (
 
           <div className="mb-3 rounded-xl bg-slate-50 px-4 py-3 text-sm space-y-2">
 
 
-            {alumniCount > 0 && (
+            {selAlumniCount > 0 && (
 
               <div className="mb-2 rounded-lg border border-teal-100 bg-teal-50 p-3 space-y-1">
 
@@ -1423,7 +1292,7 @@ export function WardenHome({
             )}
 
 
-            {alumniCount > 0 && (
+            {selAlumniCount > 0 && (
 
               <p className="text-[11px] text-teal-700">
 

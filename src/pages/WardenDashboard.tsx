@@ -76,7 +76,7 @@ export function WardenDashboard() {
   }, [warden, hostel]);
 
   useEffect(() => {
-    if ((activeTab === 'fees' || activeTab === 'calendar') && warden && hostel) {
+    if ((activeTab === 'fees' || activeTab === 'calendar' || activeTab === 'students') && warden && hostel) {
       loadData();
     }
   }, [activeTab]);
@@ -570,6 +570,8 @@ export function WardenDashboard() {
 
             expenseItems={expenseItems}
 
+            bills={bills}
+
             alumniAttendance={alumniAttendance}
 
             onSettings={() =>
@@ -621,6 +623,8 @@ export function WardenDashboard() {
           <WardenStudents
 
             students={students}
+
+            bills={bills}
 
             absences={absences}
 

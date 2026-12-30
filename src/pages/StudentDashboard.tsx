@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { LogOut, UtensilsCrossed } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
@@ -12,6 +12,7 @@ import { StudentMenu } from '@/components/StudentMenu';
 import type {
   Absence,
   AlumniAttendance,
+  Bill,
   MessLeave,
   MenuItem,
 } from '@/lib/supabase';
@@ -39,6 +40,9 @@ export function StudentDashboard() {
     useState<MessLeave[]>([]);
   const [menuItems, setMenuItems] =
     useState<MenuItem[]>([]);
+  const [bills, setBills] = useState<Bill[]>([]);
+  const [billsLoading, setBillsLoading] = useState(true);
+  const [billsError, setBillsError] = useState<string | null>(null);
   const [attendanceError, setAttendanceError] =
     useState<string | null>(null);
   const [ready, setReady] = useState(false);
@@ -50,11 +54,89 @@ export function StudentDashboard() {
   const [calendarYear, setCalendarYear] =
     useState(now.getFullYear());
 
+  const loadBills = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!student) return;
+      const silent = options?.silent ?? false;
+      if (!silent) {
+        setBillsLoading(true);
+      }
+      setBillsError(null);
+
+      try {
+        const { data, error } = await supabase
+          .from('bills')
+          .select('*')
+          .eq('student_id', student.id)
+          .order('month', { ascending: false });
+
+        if (error) throw error;
+        setBills(data || []);
+      } catch (err) {
+        setBillsError(
+          (err as { message?: string }).message ||
+            'Unable to load bills.'
+        );
+      } finally {
+        if (!silent) {
+          setBillsLoading(false);
+        }
+      }
+    },
+    [student?.id]
+  );
+
   useEffect(() => {
     if (!student) return;
     setReady(false);
     loadAbsences();
-  }, [student]);
+    loadBills();
+  }, [student, loadBills]);
+
+  useEffect(() => {
+    if (!student) return;
+
+    function handleFocus() {
+      void loadBills({ silent: true });
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'visible') {
+        void loadBills({ silent: true });
+      }
+    }
+
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const channel = supabase
+      .channel(`student-bills-${student.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'bills',
+          filter: `student_id=eq.${student.id}`,
+        },
+        () => {
+          void loadBills({ silent: true });
+        }
+      )
+      .subscribe();
+
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      void supabase.removeChannel(channel);
+    };
+  }, [student?.id, loadBills]);
+
+  useEffect(() => {
+    if ((activeTab === 'fees' || activeTab === 'home') && student) {
+      void loadBills({ silent: true });
+    }
+  }, [activeTab, student?.id, loadBills]);
 
   async function loadAbsences() {
     if (!student) return;
@@ -304,6 +386,7 @@ export function StudentDashboard() {
               hostel={hostel}
               isAbsentToday={isAbsentToday}
               absences={allAbsences}
+              bills={bills}
               onNavigate={setActiveTab}
               onAbsenceChange={loadAbsences}
             />
@@ -371,6 +454,10 @@ export function StudentDashboard() {
               student={student}
               hostel={hostel}
               absences={allAbsences}
+              bills={bills}
+              loading={billsLoading}
+              error={billsError}
+              onRefresh={() => loadBills()}
             />
 
         )}

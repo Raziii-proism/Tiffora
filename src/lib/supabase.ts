@@ -84,7 +84,7 @@ export type AlumniAttendance = {
 
 export type Bill = {
   id: string;
-  student_id: string;
+  student_id: string | null;
   hostel_id: string;
   month: string;
   present_days: number;
@@ -93,6 +93,9 @@ export type Bill = {
   common_amount?: number | null;
   allowance_amount?: number | null;
   room_rent_amount?: number | null;
+  student_name?: string | null;
+  student_is_alumni?: boolean | null;
+  student_room_no?: string | null;
   status: string;
   paid_at: string | null;
   created_at: string;

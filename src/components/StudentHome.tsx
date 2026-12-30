@@ -18,15 +18,19 @@ import type {
   Student,
   Hostel,
   Absence,
+  Bill,
 } from '@/lib/supabase';
 
 import { supabase } from '@/lib/supabase';
 
 import {
+  formatCurrency,
+  formatMonthLabel,
   getDaysInMonth,
   getMonthName,
 } from '@/lib/utils';
 
+import { monthFirstDate } from '@/lib/billing';
 import { dayKey } from '@/lib/alumniAttendance';
 
 type StudentHomeProps = {
@@ -34,9 +38,66 @@ type StudentHomeProps = {
   hostel: Hostel;
   isAbsentToday: boolean;
   absences: Absence[];
+  bills: Bill[];
   onNavigate: (tab: string) => void;
   onAbsenceChange: () => void | Promise<void>;
 };
+
+function FeePreviewCard({
+  title,
+  fallbackSubtitle,
+  displayBill,
+  onClick,
+}: {
+  title: string;
+  fallbackSubtitle: string;
+  displayBill?: Bill;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className="card w-full text-left"
+    >
+      <div className="flex items-center gap-3">
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-teal-50">
+          <Receipt className="h-6 w-6 text-teal-600" />
+        </div>
+
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-bold text-slate-900">
+            {title}
+          </p>
+
+          <p className="text-xs text-slate-500 truncate">
+            {displayBill
+              ? `${formatMonthLabel(displayBill.month)} · ${displayBill.present_days} days present`
+              : fallbackSubtitle}
+          </p>
+        </div>
+
+        {displayBill && (
+          <div className="text-right shrink-0">
+            <p className="text-sm font-bold text-slate-900">
+              {formatCurrency(displayBill.amount)}
+            </p>
+            <span
+              className={`inline-block rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                displayBill.status === 'paid'
+                  ? 'bg-emerald-50 text-emerald-700'
+                  : 'bg-amber-50 text-amber-700'
+              }`}
+            >
+              {displayBill.status === 'paid' ? 'Paid' : 'Unpaid'}
+            </span>
+          </div>
+        )}
+
+        <ChevronRight className="text-slate-300 shrink-0" />
+      </div>
+    </button>
+  );
+}
 
 function dateLimits(now: Date) {
   const tomorrow = new Date(
@@ -77,6 +138,7 @@ export function StudentHome({
   hostel,
   isAbsentToday,
   absences,
+  bills,
   onNavigate,
   onAbsenceChange,
 }: StudentHomeProps) {
@@ -119,6 +181,15 @@ export function StudentHome({
 
   const presentDays =
     daysInMonth - monthAbsences.length;
+
+  const currentMonthFirst = monthFirstDate(year, month);
+  const currentBill = bills.find(
+    (b) => b.month.slice(0, 10) === currentMonthFirst
+  );
+  const latestUnpaidPastBill = bills.find(
+    (b) => b.month.slice(0, 10) !== currentMonthFirst && b.status !== 'paid'
+  );
+  const displayBill = currentBill ?? latestUnpaidPastBill;
 
   const {
     min: tomorrowStr,
@@ -539,32 +610,12 @@ export function StudentHome({
 
         </div>
 
-        <button
+        <FeePreviewCard
+          title="View Mess Fees"
+          fallbackSubtitle="Fees based on your marked attendance dates."
+          displayBill={displayBill}
           onClick={() => onNavigate('fees')}
-          className="card w-full text-left"
-        >
-
-          <div className="flex items-center gap-3">
-
-            <Receipt className="h-6 w-6 text-teal-600" />
-
-            <div className="flex-1">
-
-              <p className="font-bold text-slate-900">
-                View Mess Fees
-              </p>
-
-              <p className="text-xs text-slate-500">
-                Fees based on your marked attendance dates.
-              </p>
-
-            </div>
-
-            <ChevronRight className="text-slate-300" />
-
-          </div>
-
-        </button>
+        />
 
       </div>
     );
@@ -940,34 +991,12 @@ export function StudentHome({
 
       )}
 
-      <button
+      <FeePreviewCard
+        title="Pay Mess Fee"
+        fallbackSubtitle={`${presentDays} days present this month · Bill pending`}
+        displayBill={displayBill}
         onClick={() => onNavigate('fees')}
-        className="card w-full text-left"
-      >
-
-        <div className="flex items-center gap-3">
-
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-teal-50">
-            <Receipt className="h-6 w-6 text-teal-600" />
-          </div>
-
-          <div className="flex-1">
-
-            <p className="text-sm font-bold text-slate-900">
-              Pay Mess Fee
-            </p>
-
-            <p className="text-xs text-slate-500">
-              {presentDays} days present this month
-            </p>
-
-          </div>
-
-          <ChevronRight className="text-slate-300" />
-
-        </div>
-
-      </button>
+      />
 
       <div className="grid grid-cols-2 gap-3">
 
